@@ -2,7 +2,7 @@
 Semantics for Reasoning Effort (ThinkingBudget)
 
 Capability surface:
-- modelInfo.supportsReasoningEffort: boolean | Array<"disable" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra">
+- modelInfo.supportsReasoningEffort: boolean | Array<"disable" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent">
   - true  → UI shows ["low","medium","high","xhigh"]
   - array → UI shows exactly the provided values
 - modelInfo.supportsReasoningBinary + supportsReasoningEffort → render an explicit reasoning toggle plus effort selector.
@@ -57,6 +57,7 @@ type ReasoningEffortOption = ReasoningEffortExtended | "disable"
 const reasoningEffortFallbackLabels: Partial<Record<ReasoningEffortOption, string>> = {
 	max: "Maximum",
 	ultra: "Ultra",
+	persistent: "Persistent",
 }
 
 export const ThinkingBudget = ({ apiConfiguration, setApiConfigurationField, modelInfo }: ThinkingBudgetProps) => {

@@ -32,6 +32,7 @@ export const reasoningEffortsExtended = [
 	"xhigh",
 	"max",
 	"ultra",
+	"persistent",
 ] as const
 
 export const reasoningEffortExtendedSchema = z.enum(reasoningEffortsExtended)
@@ -51,6 +52,7 @@ export const reasoningEffortSettingValues = [
 	"xhigh",
 	"max",
 	"ultra",
+	"persistent",
 ] as const
 export const reasoningEffortSettingSchema = z.enum(reasoningEffortSettingValues)
 

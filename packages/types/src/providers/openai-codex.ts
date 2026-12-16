@@ -25,6 +25,23 @@ export const openAiCodexDefaultModelId: OpenAiCodexModelId = "gpt-5.5"
  */
 export const openAiCodexModels = {
 	// kilocode_change start
+	"gpt-6.3-astra": {
+		maxTokens: 128000,
+		contextWindow: 372000,
+		supportsNativeTools: true,
+		defaultToolProtocol: "native",
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
+		reasoningEffort: "low",
+		inputPrice: 0,
+		outputPrice: 0,
+		supportsVerbosity: true,
+		supportsTemperature: false,
+		description: "GPT-6.3 Astra: OpenAI's most capable and intuitive model via ChatGPT subscription",
+	},
 	"gpt-6.2-sol": {
 		maxTokens: 128000,
 		contextWindow: 500000,
