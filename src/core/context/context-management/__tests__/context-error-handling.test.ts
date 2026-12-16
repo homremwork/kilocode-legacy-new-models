@@ -327,3 +327,25 @@ describe("checkContextWindowExceededError", () => {
 		})
 	})
 })
+
+
+describe("Responses SSE context errors", () => {
+	it("recognizes context overflow without an HTTP status", () => {
+		expect(checkContextWindowExceededError(new Error("Your input exceeds the context window of this model"))).toBe(true)
+	})
+
+	it("recognizes an error code nested inside a failed response and a wrapper cause", () => {
+		const event = { type: "response.failed", response: { status: "failed", error: { code: "context_length_exceeded" } } }
+		expect(checkContextWindowExceededError(new Error("Stream failed", { cause: event }))).toBe(true)
+	})
+
+	it.each([401, 403, 429, 500])("does not mistake HTTP %s for context overflow", (status) => {
+		const cause = Object.assign(new Error("context window exceeded"), { status })
+		expect(checkContextWindowExceededError(new Error("Stream failed", { cause }))).toBe(false)
+	})
+
+	it("does not mistake output-token settings or ordinary context mentions for overflow", () => {
+		expect(checkContextWindowExceededError(new Error("Invalid max_output_tokens setting"))).toBe(false)
+		expect(checkContextWindowExceededError(new Error("Unable to load context window metadata"))).toBe(false)
+	})
+})

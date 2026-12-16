@@ -254,3 +254,65 @@ describe("OpenAiCompatibleResponsesHandler", () => {
 		expect(requestOptions.headers.Authorization).toBeUndefined()
 	})
 })
+
+
+describe("Responses error propagation", () => {
+	const makeHandler = () => new OpenAiCompatibleResponsesHandler({
+		openAiApiKey: "test-key",
+		openAiBaseUrl: "https://api.example.com",
+		openAiModelId: "gpt-4o",
+	})
+	const drain = async (handler: OpenAiCompatibleResponsesHandler) => {
+		for await (const _chunk of handler.createMessage("system", [{ role: "user", content: "hello" }])) {
+			// Drain until the error is thrown.
+		}
+	}
+
+	beforeEach(() => {
+		mockResponsesCreate.mockReset()
+	})
+	afterEach(() => {
+		vi.unstubAllGlobals()
+	})
+
+	it("preserves an SDK HTTP rejection without making a second request", async () => {
+		const original = Object.assign(new Error("Rate limited"), { status: 429 })
+		mockResponsesCreate.mockRejectedValue(original)
+		const fetchMock = vi.fn()
+		vi.stubGlobal("fetch", fetchMock)
+		await expect(drain(makeHandler())).rejects.toBe(original)
+		expect(fetchMock).not.toHaveBeenCalled()
+	})
+
+	it("propagates a failed SDK stream with nested error code without replaying it", async () => {
+		const event = { type: "response.failed", response: { status: "failed", error: { code: "context_length_exceeded", message: "Input exceeds the context window" } } }
+		mockResponsesCreate.mockResolvedValue((async function* () {
+			yield { type: "response.output_text.delta", delta: "partial" }
+			yield event
+		})())
+		const fetchMock = vi.fn()
+		vi.stubGlobal("fetch", fetchMock)
+		await expect(drain(makeHandler())).rejects.toMatchObject({ code: "context_length_exceeded", cause: event })
+		expect(fetchMock).not.toHaveBeenCalled()
+	})
+
+	it("does not swallow provider failures in the manual SSE fallback", async () => {
+		const event = { type: "error", code: "context_length_exceeded", message: "Input exceeds the context window" }
+		mockResponsesCreate.mockRejectedValue(new Error("SDK not available"))
+		const body = new ReadableStream({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
+				controller.close()
+			},
+		})
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, body }))
+		await expect(drain(makeHandler())).rejects.toMatchObject({ code: "context_length_exceeded", cause: event })
+	})
+
+	it("preserves a manual fallback HTTP status and parsed error body", async () => {
+		const body = { error: { code: "rate_limit_exceeded", message: "Rate limited" } }
+		mockResponsesCreate.mockRejectedValue(new Error("SDK not available"))
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 429, text: async () => JSON.stringify(body) }))
+		await expect(drain(makeHandler())).rejects.toMatchObject({ status: 429, code: "rate_limit_exceeded", cause: body })
+	})
+})

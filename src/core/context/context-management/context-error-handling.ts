@@ -1,11 +1,13 @@
 import { APIError } from "openai"
+import { getOpenAiErrorStatus } from "../../../api/providers/utils/openai-response-errors"
 
 export function checkContextWindowExceededError(error: unknown): boolean {
 	return (
 		checkIsOpenAIContextWindowError(error) ||
 		checkIsOpenRouterContextWindowError(error) ||
 		checkIsAnthropicContextWindowError(error) ||
-		checkIsCerebrasContextWindowError(error)
+		checkIsCerebrasContextWindowError(error) ||
+		checkIsStreamWrappedContextWindowError(error)
 	)
 }
 
@@ -108,6 +110,41 @@ function checkIsCerebrasContextWindowError(response: unknown): boolean {
 		const message: string = String(res.message || res.error?.message || "")
 
 		return String(status) === "400" && message.includes("Please reduce the length of the messages or completion")
+	} catch {
+		return false
+	}
+}
+
+// Responses failures can arrive inside a successful HTTP SSE connection. Inspect
+// the provider error and its cause without treating rate-limit/server failures as
+// context overflow. Keep the status-free message test narrower than the 400 test.
+function checkIsStreamWrappedContextWindowError(error: unknown): boolean {
+	try {
+		const status = getOpenAiErrorStatus(error)
+		if (status !== undefined && status !== 400) return false
+
+		const seen = new Set<object>()
+		let current = error
+		while (current && typeof current === "object" && !seen.has(current) && seen.size < 8) {
+			seen.add(current)
+			const record = current as Record<string, any>
+			for (const detail of [record, record.error, record.response?.error]) {
+				if (!detail || typeof detail !== "object") continue
+				if (detail.code === "context_length_exceeded" || detail.code === "context_window_exceeded") return true
+				const message = typeof detail.message === "string" ? detail.message : ""
+				if (
+					/\bmaximum\s+context\s+(?:length|window)\b/i.test(message) ||
+					/\b(?:exceed(?:s|ed)?|too (?:long|large))\b.{0,100}\bcontext\s+(?:length|window)\b/i.test(message) ||
+					/\bcontext\s+(?:length|window)\b.{0,100}\b(?:exceed(?:s|ed)?|too (?:long|large))\b/i.test(message) ||
+					/\b(?:prompt|input)\s+is\s+too\s+long\b/i.test(message) ||
+					/\b(?:input\s+)?tokens?\s+exceed\b/i.test(message)
+				) {
+					return true
+				}
+			}
+			current = record.cause
+		}
+		return false
 	} catch {
 		return false
 	}

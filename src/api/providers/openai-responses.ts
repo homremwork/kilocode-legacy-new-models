@@ -16,6 +16,12 @@ import { getModelParams } from "../transform/model-params"
 import { calculateApiCostOpenAI } from "../../shared/cost"
 
 import { BaseProvider } from "./base-provider"
+import {
+	canFallbackToResponsesSse,
+	createOpenAiHttpError,
+	throwIfOpenAiResponseError,
+	wrapOpenAiError,
+} from "./utils/openai-response-errors"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata } from "../index"
 import { getApiRequestTimeout } from "./utils/timeout-config"
 import { normalizeObjectAdditionalPropertiesFalse } from "./kilocode/openai-strict-schema" // kilocode_change
@@ -165,6 +171,7 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 
 	private async *executeRequest(requestBody: any): ApiStream {
 		this.abortController = new AbortController()
+		let sdkStreamOpened = false
 
 		try {
 			const stream = (await (this.client as any).responses.create(requestBody, {
@@ -177,6 +184,7 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 				)
 			}
 
+			sdkStreamOpened = true
 			for await (const event of stream) {
 				if (this.abortController.signal.aborted) {
 					break
@@ -186,7 +194,10 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 					yield outChunk
 				}
 			}
-		} catch (_sdkErr: any) {
+		} catch (sdkErr) {
+			if (!canFallbackToResponsesSse(sdkErr, sdkStreamOpened, this.abortController?.signal.aborted ?? false)) {
+				throw sdkErr
+			}
 			yield* this.makeResponsesApiRequest(requestBody)
 		} finally {
 			this.abortController = undefined
@@ -327,7 +338,7 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 						errorMessage = "OpenAI server error. Please try again later."
 						break
 				}
-				throw new Error(`${errorMessage} ${errorText}`)
+				throw createOpenAiHttpError(`${errorMessage} ${errorText}`, response.status, errorText)
 			}
 
 			if (!response.body) {
@@ -350,13 +361,15 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 					if (!line.startsWith("data: ")) continue
 					const data = line.slice(6).trim()
 					if (data === "[DONE]") return
+					let event: unknown
 					try {
-						const event = JSON.parse(data)
-						for await (const outChunk of this.processEvent(event)) {
-							yield outChunk
-						}
-					} catch (error) {
+						event = JSON.parse(data)
+					} catch {
 						continue
+					}
+					// Only malformed JSON is ignorable; provider errors must reach the task.
+					for await (const outChunk of this.processEvent(event)) {
+						yield outChunk
 					}
 				}
 			}
@@ -365,15 +378,17 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 				if (error.message.includes("Responses API")) {
 					throw error
 				}
-				throw new Error(`Failed to connect to Responses API: ${error.message}`)
+				throw wrapOpenAiError(`Failed to connect to Responses API: ${error.message}`, error)
 			}
-			throw new Error("Unexpected error connecting to Responses API")
+			throw wrapOpenAiError("Unexpected error connecting to Responses API", error)
 		} finally {
 			this.abortController = undefined
 		}
 	}
 
 	private async *processEvent(event: any): ApiStream {
+		throwIfOpenAiResponseError(event)
+
 		const eventType = event?.type
 
 		if (
@@ -536,7 +551,7 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 			return ""
 		} catch (error) {
 			if (error instanceof Error) {
-				throw new Error(`${this.providerName} completion error: ${error.message}`)
+				throw wrapOpenAiError(`${this.providerName} completion error: ${error.message}`, error)
 			}
 
 			throw error

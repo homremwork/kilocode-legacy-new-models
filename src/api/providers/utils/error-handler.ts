@@ -63,13 +63,13 @@ export function handleProviderError(
 		// Special case: Invalid character/ByteString conversion error in API key
 		// This is specific to OpenAI-compatible SDKs
 		if (msg.includes("Cannot convert argument to a ByteString")) {
-			wrapped = new Error(i18n.t("common:errors.api.invalidKeyInvalidChars"))
+			wrapped = new Error(i18n.t("common:errors.api.invalidKeyInvalidChars"), { cause: error })
 		} else {
 			// Apply custom transformer if provided, otherwise use default format
 			const finalMessage = options?.messageTransformer
 				? options.messageTransformer(msg)
 				: `${providerName} ${messagePrefix} error: ${msg}`
-			wrapped = new Error(finalMessage)
+			wrapped = new Error(finalMessage, { cause: error })
 		}
 
 		// Preserve HTTP status and structured details for retry/backoff + UI
@@ -94,7 +94,7 @@ export function handleProviderError(
 
 	// Non-Error: wrap with provider-specific prefix
 	console.error(`[${providerName}] Non-Error exception:`, error)
-	const wrapped = new Error(`${providerName} ${messagePrefix} error: ${String(error)}`)
+	const wrapped = new Error(`${providerName} ${messagePrefix} error: ${String(error)}`, { cause: error })
 
 	// Also try to preserve status for non-Error exceptions (e.g., plain objects with status)
 	const anyErr = error as any

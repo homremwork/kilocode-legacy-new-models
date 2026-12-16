@@ -21,6 +21,13 @@ import { ApiStream, ApiStreamUsageChunk } from "../transform/stream"
 import { getModelParams } from "../transform/model-params"
 
 import { BaseProvider } from "./base-provider"
+import {
+	canFallbackToResponsesSse,
+	createOpenAiHttpError,
+	throwIfOpenAiResponseError,
+	wrapOpenAiError,
+} from "./utils/openai-response-errors"
+import { getOpenAiErrorStatus } from "./utils/openai-response-errors"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata } from "../index"
 import { isMcpTool } from "../../utils/mcp-name"
 import { sanitizeOpenAiCallId } from "../../utils/tool-id"
@@ -184,7 +191,9 @@ export class OpenAiCodexHandler extends BaseProvider /* kilocode_change: impleme
 				return
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error)
-				const isAuthFailure = /unauthorized|invalid token|not authenticated|authentication|401/i.test(message)
+				const status = getOpenAiErrorStatus(error)
+				const isAuthFailure = status === 401 ||
+					(status === undefined && /unauthorized|invalid token|not authenticated|authentication|401/i.test(message))
 
 				if (attempt === 0 && isAuthFailure) {
 					// Force refresh the token for retry
@@ -346,6 +355,7 @@ export class OpenAiCodexHandler extends BaseProvider /* kilocode_change: impleme
 	): ApiStream {
 		// Create AbortController for cancellation
 		this.abortController = new AbortController()
+		let sdkStreamOpened = false
 
 		try {
 			// Prefer OpenAI SDK streaming (same approach as openai-native) so event handling
@@ -383,6 +393,7 @@ export class OpenAiCodexHandler extends BaseProvider /* kilocode_change: impleme
 					)
 				}
 
+				sdkStreamOpened = true
 				for await (const event of stream) {
 					if (this.abortController.signal.aborted) {
 						break
@@ -392,7 +403,10 @@ export class OpenAiCodexHandler extends BaseProvider /* kilocode_change: impleme
 						yield outChunk
 					}
 				}
-			} catch (_sdkErr) {
+			} catch (sdkErr) {
+				if (!canFallbackToResponsesSse(sdkErr, sdkStreamOpened, this.abortController?.signal.aborted ?? false)) {
+					throw sdkErr
+				}
 				// Fallback to manual SSE via fetch (Codex backend).
 				yield* this.makeCodexRequest(requestBody, model, accessToken, taskId)
 			}
@@ -569,7 +583,7 @@ export class OpenAiCodexHandler extends BaseProvider /* kilocode_change: impleme
 					errorMessage += ` - ${errorDetails}`
 				}
 
-				throw new Error(errorMessage)
+				throw createOpenAiHttpError(errorMessage, response.status, errorText)
 			}
 
 			if (!response.body) {
@@ -586,9 +600,9 @@ export class OpenAiCodexHandler extends BaseProvider /* kilocode_change: impleme
 				if (error.message.includes("Codex API")) {
 					throw error
 				}
-				throw new Error(t("common:errors.openAiCodex.connectionFailed", { message: error.message }))
+				throw wrapOpenAiError(t("common:errors.openAiCodex.connectionFailed", { message: error.message }), error)
 			}
-			throw new Error(t("common:errors.openAiCodex.unexpectedConnectionError"))
+			throw wrapOpenAiError(t("common:errors.openAiCodex.unexpectedConnectionError"), error)
 		}
 	}
 
@@ -620,6 +634,7 @@ export class OpenAiCodexHandler extends BaseProvider /* kilocode_change: impleme
 
 						try {
 							const parsed = JSON.parse(data)
+							throwIfOpenAiResponseError(parsed)
 
 							// Capture response metadata
 							if (parsed.response?.output && Array.isArray(parsed.response.output)) {
@@ -831,15 +846,17 @@ export class OpenAiCodexHandler extends BaseProvider /* kilocode_change: impleme
 			TelemetryService.instance.captureException(apiError)
 
 			if (error instanceof Error) {
-				throw new Error(t("common:errors.openAiCodex.streamProcessingError", { message: error.message }))
+				throw wrapOpenAiError(t("common:errors.openAiCodex.streamProcessingError", { message: error.message }), error)
 			}
-			throw new Error(t("common:errors.openAiCodex.unexpectedStreamError"))
+			throw wrapOpenAiError(t("common:errors.openAiCodex.unexpectedStreamError"), error)
 		} finally {
 			reader.releaseLock()
 		}
 	}
 
 	private async *processEvent(event: any, model: OpenAiCodexModel): ApiStream {
+		throwIfOpenAiResponseError(event)
+
 		if (event?.response?.output && Array.isArray(event.response.output)) {
 			this.lastResponseOutput = event.response.output
 		}
@@ -1086,9 +1103,11 @@ export class OpenAiCodexHandler extends BaseProvider /* kilocode_change: impleme
 
 			if (!response.ok) {
 				const errorText = await response.text()
-				throw new Error(
+				throw createOpenAiHttpError(
 					t("common:errors.openAiCodex.genericError", { status: response.status }) +
 						(errorText ? `: ${errorText}` : ""),
+					response.status,
+					errorText,
 				)
 			}
 
@@ -1118,7 +1137,7 @@ export class OpenAiCodexHandler extends BaseProvider /* kilocode_change: impleme
 			TelemetryService.instance.captureException(apiError)
 
 			if (error instanceof Error) {
-				throw new Error(t("common:errors.openAiCodex.completionError", { message: error.message }))
+				throw wrapOpenAiError(t("common:errors.openAiCodex.completionError", { message: error.message }), error)
 			}
 			throw error
 		} finally {

@@ -26,6 +26,12 @@ import { ApiStream, ApiStreamUsageChunk } from "../transform/stream"
 import { getModelParams } from "../transform/model-params"
 
 import { BaseProvider } from "./base-provider"
+import {
+	canFallbackToResponsesSse,
+	createOpenAiHttpError,
+	throwIfOpenAiResponseError,
+	wrapOpenAiError,
+} from "./utils/openai-response-errors"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata } from "../index"
 import { isMcpTool } from "../../utils/mcp-name"
 import { sanitizeOpenAiCallId } from "../../utils/tool-id"
@@ -408,6 +414,7 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 	): ApiStream {
 		// Create AbortController for cancellation
 		this.abortController = new AbortController()
+		let sdkStreamOpened = false
 
 		// Build per-request headers using taskId when available, falling back to sessionId
 		const taskId = metadata?.taskId
@@ -431,6 +438,7 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 				)
 			}
 
+			sdkStreamOpened = true
 			for await (const event of stream) {
 				// Check if request was aborted
 				if (this.abortController.signal.aborted) {
@@ -441,7 +449,10 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 					yield outChunk
 				}
 			}
-		} catch (sdkErr: any) {
+		} catch (sdkErr) {
+			if (!canFallbackToResponsesSse(sdkErr, sdkStreamOpened, this.abortController?.signal.aborted ?? false)) {
+				throw sdkErr
+			}
 			// For errors, fallback to manual SSE via fetch
 			yield* this.makeResponsesApiRequest(requestBody, model, metadata, systemPrompt, messages)
 		} finally {
@@ -637,7 +648,7 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 					errorMessage += ` - ${errorDetails}`
 				}
 
-				throw new Error(errorMessage)
+				throw createOpenAiHttpError(errorMessage, response.status, errorText)
 			}
 
 			if (!response.body) {
@@ -658,10 +669,10 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 					throw error
 				}
 				// Otherwise, wrap it with context
-				throw new Error(`Failed to connect to Responses API: ${error.message}`)
+				throw wrapOpenAiError(`Failed to connect to Responses API: ${error.message}`, error)
 			}
 			// Handle non-Error objects
-			throw new Error(`Unexpected error connecting to Responses API`)
+			throw wrapOpenAiError("Unexpected error connecting to Responses API", error)
 		} finally {
 			this.abortController = undefined
 		}
@@ -705,6 +716,7 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 
 						try {
 							const parsed = JSON.parse(data)
+							throwIfOpenAiResponseError(parsed)
 
 							// Capture resolved service tier if present
 							if (parsed.response?.service_tier) {
@@ -1140,9 +1152,9 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 			TelemetryService.instance.captureException(apiError)
 
 			if (error instanceof Error) {
-				throw new Error(`Error processing response stream: ${error.message}`)
+				throw wrapOpenAiError(`Error processing response stream: ${error.message}`, error)
 			}
-			throw new Error("Unexpected error processing response stream")
+			throw wrapOpenAiError("Unexpected error processing response stream", error)
 		} finally {
 			reader.releaseLock()
 		}
@@ -1152,6 +1164,8 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 	 * Shared processor for Responses API events.
 	 */
 	private async *processEvent(event: any, model: OpenAiNativeModel): ApiStream {
+		throwIfOpenAiResponseError(event)
+
 		// Capture resolved service tier when available
 		if (event?.response?.service_tier) {
 			this.lastServiceTier = event.response.service_tier as ServiceTier
@@ -1486,7 +1500,7 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 			TelemetryService.instance.captureException(apiError)
 
 			if (error instanceof Error) {
-				throw new Error(`OpenAI Native completion error: ${error.message}`)
+				throw wrapOpenAiError(`OpenAI Native completion error: ${error.message}`, error)
 			}
 			throw error
 		} finally {
