@@ -1,5 +1,11 @@
 ## 5.17.1
 
+## 5.19.7
+
+### Patch Changes
+
+- [`a2a4437`](https://github.com/Kilo-Org/kilocode-legacy/commit/a2a443740c7129e2837b405d38a1a7a8a7282f23) Thanks [@homremwork](https://github.com/homremwork)! - Add GPT-6.3 Astra support to the OpenAI Codex provider, including its persistent reasoning effort.
+
 ## 5.19.6
 
 ### Patch Changes
