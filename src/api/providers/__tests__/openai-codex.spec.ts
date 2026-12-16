@@ -5,6 +5,7 @@ import { OpenAiCodexHandler } from "../openai-codex"
 describe("OpenAiCodexHandler.getModel", () => {
 	it.each([
 		// kilocode_change start
+		["gpt-6.3-astra", "low"],
 		["gpt-6.2-sol", "low"],
 		["gpt-6.2-astra", "low"],
 		["gpt-6.1-terra", "low"],
@@ -32,6 +33,31 @@ describe("OpenAiCodexHandler.getModel", () => {
 	})
 
 	// kilocode_change start
+	it("should expose GPT-6.3 Astra Codex capabilities", () => {
+		const model = new OpenAiCodexHandler({ apiModelId: "gpt-6.3-astra" }).getModel()
+
+		expect(model.id).toBe("gpt-6.3-astra")
+		expect(model.info.contextWindow).toBe(372000)
+		expect(model.info.maxTokens).toBe(128000)
+		expect(model.info.supportsNativeTools).toBe(true)
+		expect(model.info.defaultToolProtocol).toBe("native")
+		expect(model.info.includedTools).toEqual(["apply_patch"])
+		expect(model.info.excludedTools).toEqual(["apply_diff", "write_to_file"])
+		expect(model.info.supportsImages).toBe(true)
+		expect(model.info.supportsPromptCache).toBe(true)
+		expect(model.info.supportsVerbosity).toBe(true)
+		expect(model.info.supportsTemperature).toBe(false)
+		expect(model.info.supportsReasoningEffort).toEqual([
+			"low",
+			"medium",
+			"high",
+			"xhigh",
+			"max",
+			"ultra",
+			"persistent",
+		])
+	})
+
 	it.each([
 		["gpt-6.2-sol", 500000],
 		["gpt-6.2-astra", 372000],
