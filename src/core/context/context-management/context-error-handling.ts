@@ -116,17 +116,22 @@ function checkIsCerebrasContextWindowError(response: unknown): boolean {
 
 // Responses endpoints can report input overflow after HTTP streaming has begun.
 function checkIsStreamWrappedContextWindowError(error: unknown): boolean {
-	const seen = new Set<unknown>()
-	let current = error
-	while (current && typeof current === "object" && !seen.has(current)) {
-		seen.add(current)
-		const err = current as Record<string, any>
-		const status = err.status ?? err.response?.status ?? err.error?.status
-		if (status != null && String(status) !== "400") return false
-		const code = err.code ?? err.error?.code
-		const message = String(err.message ?? err.error?.message ?? "")
-		if (code === "context_length_exceeded" || /\bcontext_length_exceeded\b|\b(?:input|prompt|messages?)\b.*\bexceeds?\b.*\bcontext\b|\bmaximum context (?:length|window)\b|\bcontext (?:length|window)\b.*\bexceeded\b/i.test(message)) return true
-		current = err.cause
+	try {
+		const seen = new Set<unknown>()
+		let current = error
+		while (current && typeof current === "object" && !seen.has(current)) {
+			seen.add(current)
+			const err = current as Record<string, any>
+			const status = err.status ?? err.response?.status ?? err.error?.status
+			if (status != null && String(status) !== "400") return false
+			const code = err.code ?? err.error?.code
+			const message = String(err.message ?? err.error?.message ?? "")
+			if (code === "context_length_exceeded" || /\bcontext_length_exceeded\b|\b(?:input|prompt|messages?)\b.*\bexceeds?\b.*\bcontext\b|\bmaximum context (?:length|window)\b|\bcontext (?:length|window)\b.*\bexceeded\b/i.test(message)) return true
+			current = err.cause
+		}
+		return false
+	} catch {
+		// Provider error objects can contain throwing getters or proxies.
+		return false
 	}
-	return false
 }
