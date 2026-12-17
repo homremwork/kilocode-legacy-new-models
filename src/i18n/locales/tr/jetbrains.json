@@ -1,5 +1,9 @@
 {
 	"errors": {
+		"extensionHostDisconnected": {
+			"title": "Kilo Code bağlantısı kesildi",
+			"message": "Komut güvenilir şekilde iletilemedi. Yeniden bağlanmak için bu projeyi tekrar açın ve herhangi bir işlemi tekrarlamadan önce görevin durumunu kontrol edin."
+		},
 		"nodejsMissing": {
 			"title": "Node.js ortamı eksik",
 			"message": "Node.js ortamı algılanmadı, lütfen Node.js'yi yükleyin ve tekrar deneyin. Önerilen sürüm: {{minVersion}} veya üzeri."

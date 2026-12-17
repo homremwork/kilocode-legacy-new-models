@@ -1,5 +1,9 @@
 {
 	"errors": {
+		"extensionHostDisconnected": {
+			"title": "انقطع اتصال Kilo Code",
+			"message": "تعذّر تسليم الأمر بشكل موثوق. أعد فتح هذا المشروع لإعادة الاتصال، ثم تحقق من حالة المهمة قبل تكرار أي إجراء."
+		},
 		"nodejsMissing": {
 			"title": "بيئة Node.js مفقودة",
 			"message": "لم يتم اكتشاف بيئة Node.js، يرجى تثبيت Node.js والمحاولة مرة أخرى. الإصدار الموصى به: {{minVersion}} أو أعلى."

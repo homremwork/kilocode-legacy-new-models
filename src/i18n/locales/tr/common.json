@@ -202,6 +202,7 @@
 		"no_messages": "Görev #{{taskNumber}} (Mesaj yok)"
 	},
 	"interruption": {
+		"incompleteToolCall": "Sağlayıcı, tüm komut verileri alınmadan {{toolName}} işlemini yarıda kesti. Araç çalıştırılmadı ve hiçbir dosya değiştirilmedi. Kilo Code daha küçük bir işlemle devam edecek.",
 		"responseInterruptedByUser": "Yanıt kullanıcı tarafından kesildi",
 		"responseInterruptedByApiError": "Yanıt API hatası nedeniyle kesildi",
 		"streamTerminatedByProvider": "Sağlayıcı isteği sonlandırdı"

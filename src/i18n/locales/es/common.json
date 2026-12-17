@@ -202,6 +202,7 @@
 		"no_messages": "Tarea #{{taskNumber}} (Sin mensajes)"
 	},
 	"interruption": {
+		"incompleteToolCall": "El proveedor interrumpió {{toolName}} antes de recibir todos los datos del comando. No se ejecutó la herramienta ni se modificó ningún archivo. Kilo Code continuará con una operación más pequeña.",
 		"responseInterruptedByUser": "Respuesta interrumpida por el usuario",
 		"responseInterruptedByApiError": "Respuesta interrumpida por error de API",
 		"streamTerminatedByProvider": "El proveedor finalizó la solicitud"

@@ -1,5 +1,9 @@
 {
 	"errors": {
+		"extensionHostDisconnected": {
+			"title": "Kilo Code 連線已中斷",
+			"message": "無法確認指令已可靠送達。請重新開啟此專案以恢復連線，並在重複任何操作之前檢查任務狀態。"
+		},
 		"nodejsMissing": {
 			"title": "Node.js 環境遺失",
 			"message": "未偵測到 Node.js 環境，請安裝 Node.js 並重新嘗試。建議版本：{{minVersion}} 或更高。"

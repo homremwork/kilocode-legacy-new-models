@@ -2,15 +2,18 @@ package ai.kilocode.jetbrains.webview
 
 import ai.kilocode.jetbrains.monitoring.ScopeRegistry
 import ai.kilocode.jetbrains.monitoring.DisposableTracker
+import ai.kilocode.jetbrains.core.ExtensionHostState
 import ai.kilocode.jetbrains.core.InitializationState
 import ai.kilocode.jetbrains.core.InitializationStateMachine
 import ai.kilocode.jetbrains.core.PluginContext
 import ai.kilocode.jetbrains.core.ServiceProxyRegistry
 import ai.kilocode.jetbrains.events.WebviewHtmlUpdateData
 import ai.kilocode.jetbrains.events.WebviewViewProviderData
+import ai.kilocode.jetbrains.i18n.t
 import ai.kilocode.jetbrains.ipc.proxy.SerializableObjectWithBuffers
 import ai.kilocode.jetbrains.theme.ThemeChangeListener
 import ai.kilocode.jetbrains.theme.ThemeManager
+import ai.kilocode.jetbrains.util.NotificationUtil
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.intellij.ide.BrowserUtil
@@ -27,7 +30,7 @@ import com.intellij.util.Alarm
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.cef.CefSettings
 import org.cef.browser.CefBrowser
@@ -46,7 +49,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.*
-import java.util.concurrent.Executors
 import javax.swing.JButton
 import javax.swing.JFrame
 import javax.swing.JPanel
@@ -605,11 +607,16 @@ class WebViewInstance(
     // JCEF browser instance with off-screen rendering
     val browser = JBCefBrowser.createBuilder().setOffScreenRendering(true).build()
     
-    // WebView state
+    // WebView state is also read by bridge worker threads.
+    @Volatile
     private var isDisposed = false
 
     // Alarm for scheduling JavaScript execution retries
     private val alarm = Alarm(Alarm.ThreadToUse.SWING_THREAD, this)
+
+    // Messages waiting to be coalesced into a single JavaScript evaluation.
+    private val pendingMessages = ArrayDeque<String>()
+    private var flushScheduled = false
     
     @Volatile
     private var hasPendingThemeInjection: Boolean = false
@@ -622,13 +629,68 @@ class WebViewInstance(
 
     // Body theme class (e.g., "vscode-dark" or "vscode-light")
     private var bodyThemeClass: String = "vscode-dark"
-    private val boundedIODispatcher = Executors.newFixedThreadPool(
-        Runtime.getRuntime().availableProcessors() * 2,
-        { r -> Thread(r, "KiloCode-WebView-IO").apply { isDaemon = true } }
-    ).asCoroutineDispatcher()
+    private val boundedIODispatcher = createWebViewMessageDispatcher()
 
     // Coroutine scope
     private val coroutineScope = CoroutineScope(SupervisorJob() + boundedIODispatcher)
+
+    private val messageBridge = WebViewMessageBridge(
+        isDisposed = { isDisposed || project.isDisposed },
+        sendMessage = { message ->
+            val protocol = project.getService(PluginContext::class.java).getRPCProtocol()
+            if (protocol == null) {
+                false
+            } else {
+                val buffers = SerializableObjectWithBuffers(emptyList<ByteArray>())
+                protocol.getProxy(ServiceProxyRegistry.ExtHostContext.ExtHostWebviews)
+                    .onMessage(viewId, message, buffers)
+                true
+            }
+        },
+        onUnavailable = {
+            logger.warn("Cannot forward WebView command: extension host IPC is unavailable; delivery is unconfirmed")
+            ApplicationManager.getApplication().invokeLater {
+                if (!isDisposed && !project.isDisposed) {
+                    NotificationUtil.showWarning(
+                        t("jetbrains:errors.extensionHostDisconnected.title"),
+                        t("jetbrains:errors.extensionHostDisconnected.message"),
+                        project,
+                    )
+                }
+            }
+        },
+        isHostStopped = {
+            !project.isDisposed &&
+                project.getService(PluginContext::class.java).getExtensionHostState() ==
+                ExtensionHostState.STOPPED
+        },
+    )
+
+    private val disposalBridge =
+        WebViewDisposalBridge(
+            isProjectDisposed = { project.isDisposed },
+            sendDispose = {
+                project
+                    .getService(PluginContext::class.java)
+                    .getRPCProtocol()
+                    ?.getProxy(ServiceProxyRegistry.ExtHostContext.ExtHostWebviewViews)
+                    ?.disposeWebviewView(viewId)
+            },
+            onUnavailable = {
+                logger.warn("Could not notify extension host that the WebView was disposed")
+            },
+        )
+
+    // Releases this view as soon as its extension host is gone. Disposal must
+    // not run on the host's own thread, so it is handed to the UI thread.
+    private val hostStoppedListener: () -> Unit = {
+        logger.info("Extension host stopped; releasing WebView $viewType/$viewId")
+        ApplicationManager.getApplication().invokeLater {
+            if (!isDisposed) {
+                dispose()
+            }
+        }
+    }
 
     // Synchronization for page load state
     private val pageLoadLock = Any()
@@ -653,7 +715,13 @@ class WebViewInstance(
 
     init {
         ScopeRegistry.register("WebViewInstance.coroutineScope-$viewId", coroutineScope)
-        
+
+        // A view bound to a stopped host can only fail. Release it with the host
+        // instead of letting it collect commands nobody will ever receive.
+        if (!project.isDisposed) {
+            project.getService(PluginContext::class.java).addHostStoppedListener(hostStoppedListener)
+        }
+
         // Set background color to match theme immediately
         try {
             val themeManager = ThemeManager.getInstance()
@@ -1355,72 +1423,100 @@ class WebViewInstance(
 
         // Set callback for receiving messages from webview
         jsQuery?.addHandler { message ->
-            coroutineScope.launch {
-                // Handle message
-                val protocol = project.getService(PluginContext::class.java).getRPCProtocol()
-                if (protocol != null) {
-                    logger.info("Received message from WebView: $message")
-                    // Send message to plugin host
-                    val serializeParam = SerializableObjectWithBuffers(emptyList<ByteArray>())
-                    protocol.getProxy(ServiceProxyRegistry.ExtHostContext.ExtHostWebviews).onMessage(viewId, message, serializeParam)
-                } else {
-                    logger.error("Cannot get RPC protocol instance, cannot handle message: $message")
-                }
+            if (!isDisposed && !project.isDisposed) {
+                coroutineScope.launch { messageBridge.forward(message) }
             }
             null // No return value needed
         }
     }
 
     /**
-     * Send message to WebView
+     * Queues a message for the WebView.
+     *
+     * Streaming a model reply produces thousands of tiny messages per second. Each one used to
+     * become its own JavaScript evaluation, which flooded the extension host IPC queue and the
+     * IDE log. Messages are coalesced into one evaluation per frame instead; ordering is kept.
+     *
      * @param message Message to send (JSON string)
      */
     fun postMessageToWebView(message: String) {
-        if (!isDisposed) {
-            // Send message to WebView via JavaScript function with retry mechanism
-            val script = """
-                (function() {
-                    function sendMessage() {
-                        if (window.receiveMessageFromPlugin) {
-                            window.receiveMessageFromPlugin($message);
-                            return true;
-                        }
+        if (isDisposed) return
+        val scheduleFlush = synchronized(pendingMessages) {
+            // Disposal may race with an RPC producer after the outer check.
+            if (isDisposed) return
+            pendingMessages.addLast(message)
+            if (flushScheduled) false else { flushScheduled = true; true }
+        }
+        if (scheduleFlush) {
+            alarm.addRequest({ flushPendingMessages() }, MESSAGE_BATCH_DELAY_MS, ModalityState.defaultModalityState())
+        }
+    }
+
+    /** Drains the queue into as few JavaScript evaluations as the size budget allows. */
+    private fun flushPendingMessages() {
+        val batch = synchronized(pendingMessages) {
+            flushScheduled = false
+            if (pendingMessages.isEmpty()) return
+            val drained = ArrayList<String>(pendingMessages.size)
+            var budget = 0
+            while (pendingMessages.isNotEmpty() && budget < MAX_BATCH_CHARS) {
+                val next = pendingMessages.removeFirst()
+                budget += next.length
+                drained.add(next)
+            }
+            if (pendingMessages.isNotEmpty()) {
+                flushScheduled = true
+                alarm.addRequest({ flushPendingMessages() }, MESSAGE_BATCH_DELAY_MS, ModalityState.defaultModalityState())
+            }
+            drained
+        }
+        if (isDisposed) return
+        // Deliver via JavaScript with a retry mechanism: the bridge function may not exist yet
+        // while the page is still loading, and the whole batch must then be replayed in order.
+        val script = """
+            (function() {
+                var messages = [${batch.joinToString(",")}];
+
+                function sendMessages() {
+                    if (!window.receiveMessageFromPlugin) {
                         return false;
                     }
-                    
-                    // Try to send immediately
-                    if (sendMessage()) {
+                    for (var i = 0; i < messages.length; i++) {
+                        window.receiveMessageFromPlugin(messages[i]);
+                    }
+                    return true;
+                }
+
+                // Try to send immediately
+                if (sendMessages()) {
+                    return;
+                }
+
+                // If not available, retry with exponential backoff
+                var attempts = 0;
+                var maxAttempts = 10;
+                var baseDelay = 50; // Start with 50ms
+
+                function retryWithBackoff() {
+                    if (attempts >= maxAttempts) {
+                        console.warn("receiveMessageFromPlugin not available after " + maxAttempts + " attempts");
                         return;
                     }
-                    
-                    // If not available, retry with exponential backoff
-                    let attempts = 0;
-                    const maxAttempts = 10;
-                    const baseDelay = 50; // Start with 50ms
-                    
-                    function retryWithBackoff() {
-                        if (attempts >= maxAttempts) {
-                            console.warn("receiveMessageFromPlugin not available after " + maxAttempts + " attempts");
-                            return;
+
+                    attempts++;
+                    var delay = baseDelay * Math.pow(1.5, attempts - 1);
+
+                    setTimeout(function() {
+                        if (!sendMessages()) {
+                            retryWithBackoff();
                         }
-                        
-                        attempts++;
-                        const delay = baseDelay * Math.pow(1.5, attempts - 1);
-                        
-                        setTimeout(function() {
-                            if (sendMessage()) {
-                                console.log("Message sent successfully after " + attempts + " attempts");
-                            } else {
-                                retryWithBackoff();
-                            }
-                        }, delay);
-                    }
-                    
-                    retryWithBackoff();
-                })();
-            """.trimIndent()
-            executeJavaScript(script)
-        }
+                    }, delay);
+                }
+
+                retryWithBackoff();
+            })();
+        """.trimIndent()
+        executeJavaScript(script)
     }
 
     /**
@@ -1655,20 +1751,49 @@ class WebViewInstance(
         }
     }
 
+    @Synchronized
     override fun dispose() {
         if (!isDisposed) {
+            isDisposed = true
+
+            if (!project.isDisposed) {
+                try {
+                    project.getService(PluginContext::class.java)
+                        .removeHostStoppedListener(hostStoppedListener)
+                } catch (e: Exception) {
+                    logger.warn("Could not unsubscribe the WebView from extension host events", e)
+                }
+            }
+
+            coroutineScope.cancel()
             ScopeRegistry.unregister("WebViewInstance.coroutineScope-$viewId")
+            jsQuery?.dispose()
+            jsQuery = null
             alarm.dispose()
             browser.dispose()
             
             try {
-                (boundedIODispatcher as? java.util.concurrent.ExecutorService)?.shutdown()
+                boundedIODispatcher.close()
             } catch (e: Exception) {
                 logger.error("Error shutting down bounded IO dispatcher", e)
             }
-            
-            isDisposed = true
+
+            disposalBridge.dispose()
+
+            synchronized(pendingMessages) {
+                pendingMessages.clear()
+                flushScheduled = false
+            }
+
             logger.info("WebView instance released: $viewType/$viewId")
         }
+    }
+
+    companion object {
+        /** One frame at 60 Hz: long enough to coalesce a token burst, short enough to feel live. */
+        private const val MESSAGE_BATCH_DELAY_MS = 16
+
+        /** Upper bound on a single evaluation so one batch cannot block the browser thread. */
+        private const val MAX_BATCH_CHARS = 512 * 1024
     }
 }

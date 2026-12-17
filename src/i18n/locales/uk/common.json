@@ -259,6 +259,7 @@
 		}
 	},
 	"interruption": {
+		"incompleteToolCall": "Постачальник перервав {{toolName}} до отримання всіх даних команди. Інструмент не запускався, жоден файл не було змінено. Kilo Code продовжить роботу з меншою операцією.",
 		"responseInterruptedByUser": "Відповідь перервана користувачем",
 		"responseInterruptedByApiError": "Відповідь перервана помилкою API",
 		"streamTerminatedByProvider": "Провайдер завершив запит"

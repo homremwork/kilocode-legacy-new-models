@@ -202,6 +202,7 @@
 		"no_messages": "任務 #{{taskNumber}} (無訊息)"
 	},
 	"interruption": {
+		"incompleteToolCall": "提供者在收到所有指令資料之前中斷了 {{toolName}}。工具未執行，且未變更任何檔案。Kilo Code 將使用較小的操作繼續執行。",
 		"responseInterruptedByUser": "回應被使用者中斷",
 		"responseInterruptedByApiError": "回應被 API 錯誤中斷",
 		"streamTerminatedByProvider": "提供方終止了請求"

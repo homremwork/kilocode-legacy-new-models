@@ -48,20 +48,34 @@ def verify(path):
                     for name in names), "Missing webview JavaScript assets")
 
         manifest = archive.read(present("platform.txt")).decode("utf-8")
-        native_paths = [line.strip() for line in manifest.splitlines()
-                        if line.strip() and not line.startswith("#")]
+        native_paths = sorted({line.strip() for line in manifest.splitlines()
+                               if line.strip() and not line.strip().startswith("#")})
         require(bool(native_paths), "Empty native platform manifest")
+
+        def nonempty(relative):
+            name = root + relative
+            return name in names and archive.getinfo(name).file_size > 0
+
+        missing = []
         for native_path in native_paths:
             native = PurePosixPath(native_path)
-            require(not native.is_absolute() and ".." not in native.parts,
+            require(not native.is_absolute() and
+                    not any(part in (".", "..") for part in native_path.split("/")) and
+                    "\\" not in native_path and ":" not in native_path,
                     f"Unsafe native manifest path: {native_path}")
-            require(any(root + "node_modules/" + native_path + platform in names
-                        for platform in PLATFORMS),
-                    f"Missing variants for native manifest entry: {native_path}")
-        for platform in PLATFORMS:
-            require(any(name.startswith(root + "node_modules/") and
-                        name.endswith(platform) and archive.getinfo(name).file_size > 0
-                        for name in names), f"Missing native payload for {platform}")
+            for platform in PLATFORMS:
+                # Match PlatformFileInitializer: immutable suffixed file, recovery
+                # copy, or an already present target. Validate every manifest entry,
+                # not just whether each platform has at least one file somewhere.
+                candidates = (
+                    f"node_modules/{native_path}{platform}",
+                    f"node_modules/native-modules/{platform}/{native_path}",
+                    f"node_modules/{native_path}",
+                )
+                if not any(nonempty(candidate) for candidate in candidates):
+                    missing.append(f"{platform}: {native_path}")
+        require(not missing, "Missing native payload for manifest entries:\n" +
+                "\n".join(missing))
 
         plugin_jars = []
         for name in sorted(names):

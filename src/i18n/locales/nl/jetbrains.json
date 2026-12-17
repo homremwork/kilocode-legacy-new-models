@@ -1,5 +1,9 @@
 {
 	"errors": {
+		"extensionHostDisconnected": {
+			"title": "Verbinding met Kilo Code verbroken",
+			"message": "De opdracht kon niet betrouwbaar worden afgeleverd. Open dit project opnieuw om verbinding te maken en controleer de taakstatus voordat je een actie herhaalt."
+		},
 		"nodejsMissing": {
 			"title": "Node.js omgeving ontbreekt",
 			"message": "Node.js omgeving niet gedetecteerd, installeer Node.js en probeer opnieuw. Aanbevolen versie: {{minVersion}} of hoger."

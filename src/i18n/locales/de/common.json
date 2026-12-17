@@ -202,6 +202,7 @@
 		"no_messages": "Aufgabe #{{taskNumber}} (Keine Nachrichten)"
 	},
 	"interruption": {
+		"incompleteToolCall": "Der Anbieter hat {{toolName}} unterbrochen, bevor alle Befehlsdaten empfangen wurden. Das Tool wurde nicht ausgeführt und keine Datei wurde geändert. Kilo Code wird mit einem kleineren Vorgang fortfahren.",
 		"responseInterruptedByUser": "Antwort vom Benutzer unterbrochen",
 		"responseInterruptedByApiError": "Antwort durch API-Fehler unterbrochen",
 		"streamTerminatedByProvider": "Der Anbieter hat die Anfrage beendet"

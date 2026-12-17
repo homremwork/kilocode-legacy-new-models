@@ -1,5 +1,9 @@
 {
 	"errors": {
+		"extensionHostDisconnected": {
+			"title": "Spojenie s Kilo Code sa prerušilo",
+			"message": "Príkaz sa nepodarilo spoľahlivo doručiť. Znova otvorte projekt a pred zopakovaním akejkoľvek akcie skontrolujte stav úlohy."
+		},
 		"nodejsMissing": {
 			"title": "Prostredie Node.js chýba",
 			"message": "Prostredie Node.js nebolo detegované, nainštalujte prosím Node.js a skúste to znova. Odporúčaná verzia: {{minVersion}} alebo vyššia."

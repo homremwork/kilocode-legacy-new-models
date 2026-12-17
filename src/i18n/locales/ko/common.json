@@ -202,6 +202,7 @@
 		"no_messages": "작업 #{{taskNumber}} (메시지 없음)"
 	},
 	"interruption": {
+		"incompleteToolCall": "모든 명령 데이터를 받기 전에 제공자가 {{toolName}}을 중단했습니다. 도구는 실행되지 않았으며 변경된 파일도 없습니다. Kilo Code는 더 작은 작업으로 계속 진행합니다.",
 		"responseInterruptedByUser": "사용자에 의해 응답이 중단됨",
 		"responseInterruptedByApiError": "API 오류로 인해 응답이 중단됨",
 		"streamTerminatedByProvider": "제공자가 요청을 종료함"

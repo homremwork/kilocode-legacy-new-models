@@ -202,6 +202,7 @@
 		"no_messages": "タスク #{{taskNumber}} (メッセージなし)"
 	},
 	"interruption": {
+		"incompleteToolCall": "すべてのコマンドデータを受信する前に、プロバイダーが {{toolName}} を中断しました。ツールは実行されず、ファイルも変更されていません。Kilo Code はより小さな操作で処理を続けます。",
 		"responseInterruptedByUser": "ユーザーによって応答が中断されました",
 		"responseInterruptedByApiError": "APIエラーによって応答が中断されました",
 		"streamTerminatedByProvider": "プロバイダーがリクエストを終了しました"
