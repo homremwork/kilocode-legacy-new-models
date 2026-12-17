@@ -134,6 +134,14 @@ class I18nTest {
     }
 
     @Test
+    fun testMissingNamespaceDoesNotBreakSubsequentTranslations() {
+        repeat(2) {
+            assertEquals("nonexistent:some.key", I18n.t("nonexistent:some.key"))
+            assertEquals("Cancel", I18n.t("jetbrains:dialog.cancel"))
+        }
+    }
+
+    @Test
     fun testEmptyParameterMap() {
         val result = I18n.t("jetbrains:dialog.cancel", emptyMap())
         assertEquals("Cancel", result)
