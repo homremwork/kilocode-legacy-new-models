@@ -2,6 +2,7 @@ import type { Anthropic } from "@anthropic-ai/sdk"
 import { providerSettingsSchema, providerSettingsSchemaDiscriminated } from "@roo-code/types"
 
 import { OpenAiHandler } from "../openai"
+import { convertToOpenAiMessages } from "../../transform/openai-format"
 import { applyOpenAiCustomParams } from "../utils/openai-custom-params"
 import { normalizeOpenAiReasoningEffort } from "../utils/openai-reasoning-effort"
 
@@ -56,6 +57,7 @@ describe("OpenAI compatible custom request settings", () => {
 				openAiCustomModelInfo: {
 					contextWindow: 128000,
 					maxTokens: 4096,
+					supportsPromptCache: false,
 					supportsReasoningEffort: ["low", "medium"],
 					reasoningEffort: "medium",
 				},
@@ -112,6 +114,24 @@ describe("OpenAI compatible custom request settings", () => {
 			})
 			expect(chunks).toContainEqual({ type: "reasoning", text: "next thought" })
 		})
+	})
+
+	it("preserves reasoning_details and extracts legacy tags only when requested", () => {
+		const history = [
+			{
+				role: "assistant",
+				content: "<think>first\nsecond</think>answer",
+				reasoning_details: [{ type: "reasoning.text", text: "detail" }],
+			},
+		] as Anthropic.Messages.MessageParam[]
+		expect(convertToOpenAiMessages(history, { includeReasoningContent: true })[0]).toMatchObject({
+			content: "answer",
+			reasoning_content: "first\nsecond",
+			reasoning_details: [{ type: "reasoning.text", text: "detail" }],
+		})
+		const original = convertToOpenAiMessages(history)[0]
+		expect(original.content).toBe("<think>first\nsecond</think>answer")
+		expect(original).not.toHaveProperty("reasoning_content")
 	})
 
 	it("applies custom parameters to completePrompt and does not enable reasoning replay by default", async () => {
