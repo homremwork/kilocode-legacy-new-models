@@ -153,23 +153,49 @@ describe("OpenAiCodexHandler request reasoning effort", () => {
 	] as const)("normalizes %s / %s on the wire", async (apiModelId, reasoningEffort, expected) => {
 		const options: ApiHandlerOptions = { apiModelId, reasoningEffort }
 		const handler = new OpenAiCodexHandler(options)
-		const create = vi.fn().mockResolvedValue({
+		const event = {
+			type: "response.output_item.done",
+			item: { type: "message", content: [{ type: "output_text", text: "test" }] },
+		}
+		const create = vi.fn().mockResolvedValueOnce({
 			[Symbol.asyncIterator]: async function* () {
-				yield { type: "response.output_text.delta", delta: "test" }
+				yield event
 			},
 		})
 		;(handler as any).client = { responses: { create } }
-		for await (const _chunk of handler.createMessage("system", [{ role: "user", content: "test" }])) {
+
+		const sdkChunks = []
+		for await (const chunk of handler.createMessage("system", [{ role: "user", content: "test" }])) {
+			sdkChunks.push(chunk)
 		}
 		expect(create).toHaveBeenCalledTimes(1)
-		expect(create.mock.calls[0][0].reasoning?.effort).toBe(expected)
+		const sdkBody = create.mock.calls[0][0]
+		expect(sdkBody.stream).toBe(true)
+		expect(sdkBody.reasoning?.effort).toBe(expected)
+		expect(sdkChunks).toContainEqual({ type: "text", text: "test" })
 
+		// Codex requires streaming. Exercise its real manual SSE fallback instead
+		// of the deliberately disabled non-streaming completePrompt method.
+		create.mockRejectedValueOnce(new Error("SDK not available"))
 		const fetchMock = vi.fn().mockResolvedValue({
 			ok: true,
-			json: async () => ({ output: [{ type: "message", content: [{ type: "output_text", text: "test" }] }] }),
+			body: new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`))
+					controller.close()
+				},
+			}),
 		})
 		vi.stubGlobal("fetch", fetchMock)
-		expect(await handler.completePrompt("test")).toBe("test")
-		expect(JSON.parse(fetchMock.mock.calls[0][1].body).reasoning?.effort).toBe(expected)
+		const fallbackChunks = []
+		for await (const chunk of handler.createMessage("system", [{ role: "user", content: "test" }])) {
+			fallbackChunks.push(chunk)
+		}
+		expect(create).toHaveBeenCalledTimes(2)
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		const fallbackBody = JSON.parse(fetchMock.mock.calls[0][1].body)
+		expect(fallbackBody.stream).toBe(true)
+		expect(fallbackBody.reasoning?.effort).toBe(expected)
+		expect(fallbackChunks).toContainEqual({ type: "text", text: "test" })
 	})
 })

@@ -117,13 +117,15 @@ describe("OpenAI compatible custom request settings", () => {
 	})
 
 	it("preserves reasoning_details and extracts legacy tags only when requested", () => {
-		const history = [
+		const history: (Anthropic.Messages.MessageParam & {
+			reasoning_details: { type: string; text: string }[]
+		})[] = [
 			{
 				role: "assistant",
 				content: "<think>first\nsecond</think>answer",
 				reasoning_details: [{ type: "reasoning.text", text: "detail" }],
 			},
-		] as Anthropic.Messages.MessageParam[]
+		]
 		expect(convertToOpenAiMessages(history, { includeReasoningContent: true })[0]).toMatchObject({
 			content: "answer",
 			reasoning_content: "first\nsecond",
