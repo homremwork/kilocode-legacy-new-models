@@ -460,9 +460,13 @@ async function listFilteredDirectories(
 					let shouldRecurseIntoDir = true
 					if (context.insideExplicitHiddenTarget) {
 						// Only apply the most critical ignore patterns when inside explicit hidden target
-						shouldRecurseIntoDir = !CRITICAL_IGNORE_PATTERNS.has(dirName)
+						shouldRecurseIntoDir =
+							!CRITICAL_IGNORE_PATTERNS.has(dirName) &&
+							!isIgnoredByGitignore(fullDirPath, context.basePath, context.ignoreInstance)
 					} else {
-						shouldRecurseIntoDir = !isDirectoryExplicitlyIgnored(dirName)
+						shouldRecurseIntoDir =
+							!isDirectoryExplicitlyIgnored(dirName) &&
+							!isIgnoredByGitignore(fullDirPath, context.basePath, context.ignoreInstance)
 					}
 
 					const shouldRecurse =
