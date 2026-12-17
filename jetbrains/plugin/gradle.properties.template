@@ -3,9 +3,14 @@ pluginGroup=ai.kilocode.jetbrains
 pluginVersion={{VERSION}}
 
 # Platform basic information
-platformVersion=2025.3.1
+platformVersion=2026.2.1
 platformType=IU
-pluginSinceBuild=253
+pluginSinceBuild=262
+pluginUntilBuild=262.*
+
+# Java 25 platform and Kotlin compiler need enough memory for a clean build.
+org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+kotlin.daemon.jvmargs=-Xmx2048m
 
 # Disable automatic Kotlin stdlib dependency to avoid conflicts with IntelliJ Platform's bundled version
 # See: https://jb.gg/intellij-platform-kotlin-stdlib

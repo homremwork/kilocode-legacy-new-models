@@ -27,10 +27,8 @@
             nodejs_20
             corepack_20
             libnotify
-            jetbrains.idea-community
-            jetbrains.jdk
-            jdk21
-            gradle
+            # IntelliJ 262 needs Java 25. This pinned Nixpkgs predates that JDK;
+            # supply an external JDK via JAVA_HOME and use the project's wrapper.
             unzip
             # Build tools for native modules
             pkg-config
@@ -85,8 +83,9 @@
           # Set library path for dynamic linking
           shellHook = ''
             export DEVENV="nix"
-            export JAVA_HOME="${pkgs.jetbrains.jdk}"
-            export PATH="$JAVA_HOME/bin:$PATH"
+            if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+              export PATH="$JAVA_HOME/bin:$PATH"
+            fi
             export LD_LIBRARY_PATH="${
               pkgs.lib.makeLibraryPath [
                 pkgs.xorg.libX11
@@ -111,7 +110,6 @@
                 pkgs.gdk-pixbuf
                 pkgs.atk
                 pkgs.libsecret
-                pkgs.jetbrains.jdk
                 # JCEF-specific libraries
                 pkgs.nspr
                 pkgs.nss

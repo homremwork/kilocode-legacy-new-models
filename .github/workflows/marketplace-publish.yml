@@ -188,7 +188,7 @@ jobs:
             - uses: actions/setup-java@v5
               with:
                   distribution: "jetbrains"
-                  java-version: "21"
+                  java-version: "25"
                   check-latest: false
                   token: ${{ secrets.GITHUB_TOKEN }}
             - name: Setup Gradle
@@ -218,6 +218,11 @@ jobs:
             - name: Build JetBrains Plugin
               run: pnpm run jetbrains:bundle
               shell: bash
+            - name: Kotlin tests and IntelliJ Plugin Verifier
+              working-directory: jetbrains/plugin
+              run: ./gradlew test verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin -PdebugMode=release
+            - name: Verify packaged runtime and platform compatibility
+              run: python3 jetbrains/plugin/scripts/verify_release.py "jetbrains/plugin/build/distributions/$(node jetbrains/plugin/scripts/get_bundle_name.js)"
             - name: Get bundle name
               id: get_bundle_name
               run: echo "BUNDLE_NAME=$(node jetbrains/plugin/scripts/get_bundle_name.js)" >> $GITHUB_ENV

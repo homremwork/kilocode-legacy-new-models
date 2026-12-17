@@ -4,6 +4,9 @@
 // SPDX-License-Identifier: APACHE2.0
 // SPDX-License-Identifier: Apache-2.0
 
+import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
+import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
+
 // Convenient for reading variables from gradle.properties
 fun properties(key: String) = providers.gradleProperty(key)
 
@@ -15,10 +18,9 @@ buildscript {
 
 plugins {
     id("java")
-    id("org.jetbrains.kotlin.jvm") version "2.0.21"
-    id("org.jetbrains.intellij.platform") version "2.10.0"
-    id("org.jlleitschuh.gradle.ktlint") version "11.6.1"
-    id("io.gitlab.arturbosch.detekt") version "1.23.7"
+    id("org.jetbrains.kotlin.jvm") version "2.3.20"
+    id("org.jetbrains.intellij.platform") version "2.18.1"
+    id("org.jlleitschuh.gradle.ktlint") version "14.0.1"
 }
 
 apply("genPlatform.gradle")
@@ -58,7 +60,7 @@ ext {
 }
 
 project.afterEvaluate {
-    tasks.findByName(":prepareSandbox")?.inputs?.properties?.put("build_mode", ext.get("debugMode"))
+    tasks.findByName(":prepareSandbox")?.inputs?.properties?.put("build_mode", ext.get("debugMode") ?: "none")
 }
 
 group = properties("pluginGroup").get()
@@ -88,36 +90,28 @@ repositories {
 }
 
 dependencies {
-    implementation("com.squareup.okhttp3:okhttp:4.10.0")
+    implementation("com.squareup.okhttp3:okhttp:4.10.0") {
+        // Use the IDE-provided Kotlin runtime; do not shadow its coroutine implementation.
+        exclude(group = "org.jetbrains.kotlin")
+    }
     implementation("com.google.code.gson:gson:2.10.1")
     testImplementation("junit:junit:4.13.2")
-    detektPlugins("io.gitlab.arturbosch.detekt:detekt-formatting:1.23.7")
 
     intellijPlatform {
-        create(properties("platformType"), properties("platformVersion"))
-
-        // Bundled plugins
-        bundledPlugins(
-            listOf(
-                "com.intellij.java",
-                "org.jetbrains.plugins.terminal",
-            ),
-        )
-
-        // Plugin verifier
+        create(IntelliJPlatformType.IntellijIdea, properties("platformVersion").get())
+        bundledPlugin("org.jetbrains.plugins.terminal")
+        // JCEF moved into a bundled plugin in platform 262.
+        bundledPlugin("com.intellij.modules.jcef")
         pluginVerifier()
-
-        // Instrumentation tools
-        instrumentationTools()
     }
 }
 
-// Configure Java toolchain to force Java 21
+// IntelliJ Platform 262 requires Java 25.
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
     toolchain {
-        languageVersion.set(JavaLanguageVersion.of(21))
+        languageVersion.set(JavaLanguageVersion.of(25))
     }
 }
 
@@ -129,16 +123,30 @@ intellijPlatform {
 
         ideaVersion {
             sinceBuild = properties("pluginSinceBuild")
-            untilBuild = provider { null }
+            untilBuild = properties("pluginUntilBuild")
         }
     }
 
     pluginVerification {
+        // Fail for broken linkage, missing dependencies and invalid packages.
+        // Existing deprecated/internal API usages remain reported by the verifier.
+        failureLevel = listOf(
+            VerifyPluginTask.FailureLevel.COMPATIBILITY_PROBLEMS,
+            VerifyPluginTask.FailureLevel.MISSING_DEPENDENCIES,
+            VerifyPluginTask.FailureLevel.INVALID_PLUGIN,
+            VerifyPluginTask.FailureLevel.PLUGIN_STRUCTURE_WARNINGS,
+        )
         ides {
-            recommended()
+            create(IntelliJPlatformType.IntellijIdea, properties("platformVersion").get())
         }
     }
 }
+
+// Refuse a misleading compatibility range or an accidental legacy SDK override.
+require(properties("platformType").get() == "IU")
+require(properties("platformVersion").get().startsWith("2026.2"))
+require(properties("pluginSinceBuild").get() == "262")
+require(properties("pluginUntilBuild").get() == "262.*")
 
 tasks {
     // Configure test task to disable CDS (Class Data Sharing) to avoid warning:
@@ -164,57 +172,6 @@ tasks {
             configFile.appendText("\n")
             configFile.appendText("debug.resource=${ext.get("debugResource")}")
             println("Configuration file generated: ${configFile.absolutePath}")
-        }
-    }
-
-    buildPlugin {
-        dependsOn(prepareSandbox)
-
-        // Include the jetbrains directory contents from sandbox in the distribution root
-        doLast {
-            if (ext.get("debugMode") != "idea" && ext.get("debugMode") != "none") {
-                val distributionFile = archiveFile.get().asFile
-                val sandboxPluginsDir = layout.buildDirectory.get().asFile.resolve("idea-sandbox/IC-2024.3/plugins")
-                val jetbrainsDir = sandboxPluginsDir.resolve("jetbrains")
-
-                if (jetbrainsDir.exists() && distributionFile.exists()) {
-                    logger.lifecycle("Adding sandbox resources to distribution ZIP...")
-                    logger.lifecycle("Sandbox jetbrains dir: ${jetbrainsDir.absolutePath}")
-                    logger.lifecycle("Distribution file: ${distributionFile.absolutePath}")
-
-                    // Extract the existing ZIP
-                    val tempDir = layout.buildDirectory.get().asFile.resolve("temp-dist")
-                    tempDir.deleteRecursively()
-                    tempDir.mkdirs()
-
-                    copy {
-                        from(zipTree(distributionFile))
-                        into(tempDir)
-                    }
-
-                    // Copy jetbrains directory CONTENTS directly to plugin root (not the jetbrains folder itself)
-                    val pluginDir = tempDir.resolve(rootProject.name)
-                    copy {
-                        from(jetbrainsDir) // Copy contents of jetbrains dir
-                        into(pluginDir) // Directly into plugin root
-                    }
-
-                    // Re-create the ZIP with resources included
-                    distributionFile.delete()
-                    ant.invokeMethod(
-                        "zip",
-                        mapOf(
-                            "destfile" to distributionFile.absolutePath,
-                            "basedir" to tempDir.absolutePath,
-                        ),
-                    )
-
-                    // Clean up temp directory
-                    tempDir.deleteRecursively()
-
-                    logger.lifecycle("Distribution ZIP updated with sandbox resources at root level")
-                }
-            }
         }
     }
 
@@ -252,6 +209,8 @@ tasks {
 
                     // Extract platform.zip to the platform subdirectory under the project build directory
                     val platformDir = File("${layout.buildDirectory.get().asFile}/platform")
+                    // Re-extract native payload into a clean generated directory.
+                    project.delete(platformDir)
                     platformDir.mkdirs()
                     copy {
                         from(zipTree(platformZip))
@@ -271,7 +230,8 @@ tasks {
                 }
             }
 
-            val pluginName = properties("pluginGroup").get().split(".").last()
+            // prepareSandbox and buildPlugin use the project name as the plugin directory.
+            val pluginName = rootProject.name
 
             // Copy host runtime files
             from("../host/dist") { into("$pluginName/runtime/") }
@@ -302,9 +262,15 @@ tasks {
             }
 
             doLast {
-                File("$destinationDir/$pluginName/${ext.get("vscodePlugin")}/.env").apply {
+                val pluginRoot = pluginDirectory.get().asFile
+                File(pluginRoot, "${ext.get("vscodePlugin")}/.env").apply {
                     parentFile.mkdirs()
                     createNewFile()
+                }
+                if (ext.get("debugMode") == "release") {
+                    val required = listOf("runtime/extension.js", "runtime/package.json", "node_modules", "${ext.get("vscodePlugin")}/package.json", "platform.txt")
+                    val missing = required.filterNot { pluginRoot.resolve(it).exists() }
+                    check(missing.isEmpty()) { "Incomplete release sandbox: ${missing.joinToString()}" }
                 }
             }
         }
@@ -319,13 +285,13 @@ tasks {
     withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> {
         dependsOn("generateConfigProperties")
         compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
         }
     }
 
     withType<JavaCompile> {
-        sourceCompatibility = "21"
-        targetCompatibility = "21"
+        sourceCompatibility = "25"
+        targetCompatibility = "25"
     }
 
     signPlugin {
@@ -457,7 +423,7 @@ fun flattenJsonObject(jsonObject: com.google.gson.JsonObject, prefix: String, pr
 
 // Configure ktlint
 ktlint {
-    version.set("0.50.0")
+    version.set("1.5.0")
     debug.set(false)
     verbose.set(true)
     android.set(false)
@@ -471,20 +437,3 @@ ktlint {
     }
 }
 
-// Configure detekt
-detekt {
-    toolVersion = "1.23.7"
-    config.setFrom(file("detekt.yml"))
-    buildUponDefaultConfig = true
-    allRules = false
-}
-
-tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
-    reports {
-        html.required.set(true)
-        xml.required.set(true)
-        txt.required.set(true)
-        sarif.required.set(true)
-        md.required.set(true)
-    }
-}

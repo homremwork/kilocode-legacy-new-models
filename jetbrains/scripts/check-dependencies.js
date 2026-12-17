@@ -82,17 +82,12 @@ function runCommand(command, options = {}) {
 function checkJava() {
 	printStatus("Checking Java installation...")
 
-	if (process.env.DEVENV === "nix") {
-		printSuccess("Nix environment detected, assuming Java is managed by Nix")
-		return true
-	}
-
 	if (!commandExists("java")) {
 		printError("Java is not installed or not in PATH")
-		console.log("  Install Java 21 (recommended):")
-		console.log("  - Windows: Download from https://openjdk.org/projects/jdk/21/")
-		console.log("  - macOS: brew install openjdk@21")
-		console.log("  - Linux: sudo apt install openjdk-21-jdk")
+		console.log("  Install Java 25 (recommended):")
+		console.log("  - Windows: Download from https://openjdk.org/projects/jdk/25/")
+		console.log("  - macOS: brew install openjdk@25")
+		console.log("  - Linux: sudo apt install openjdk-25-jdk")
 		return false
 	}
 
@@ -104,47 +99,47 @@ function checkJava() {
 
 	// Parse Java version - handle both old format (1.8.0_xxx) and new format (17.0.x)
 	let majorVersion = null
-	const newFormatMatch = javaVersion.match(/version "(\d+)\.(\d+)/)
+	const newFormatMatch = javaVersion.match(/version "(\d+)(?:[.+\-"])/)
 	const oldFormatMatch = javaVersion.match(/version "1\.(\d+)/)
 
-	if (newFormatMatch) {
-		majorVersion = newFormatMatch[1]
-	} else if (oldFormatMatch) {
+	if (oldFormatMatch) {
 		majorVersion = oldFormatMatch[1]
+	} else if (newFormatMatch) {
+		majorVersion = newFormatMatch[1]
 	}
 
 	// Check if we're in CI environment
 	const isCI = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true" || process.env.JENKINS_URL
 	const isWindows = process.platform === "win32"
 
-	if (majorVersion !== "21") {
+	if (majorVersion !== "25") {
 		if (isCI && isWindows) {
-			printWarning(`Java version is ${majorVersion}, but Java 21 is required for JetBrains plugin development`)
+			printWarning(`Java version is ${majorVersion}, but Java 25 is required for JetBrains plugin development`)
 			console.log(`  Current Java: ${javaVersion.split("\n")[0]}`)
 			console.log("  Windows CI Environment detected - JetBrains plugin build will be skipped")
-			console.log("  Note: JetBrains plugin requires Java 21, which is not available in this environment")
+			console.log("  Note: JetBrains plugin requires Java 25, which is not available in this environment")
 			console.log("  This is expected behavior - JetBrains plugin builds are primarily tested on Linux/macOS CI")
 			return true // Allow CI to continue, but JetBrains build will be skipped
 		} else if (isCI) {
-			printWarning(`Java version is ${majorVersion}, but Java 21 is recommended for JetBrains plugin development`)
+			printWarning(`Java version is ${majorVersion}, but Java 25 is recommended for JetBrains plugin development`)
 			console.log(`  Current Java: ${javaVersion.split("\n")[0]}`)
 			console.log("  CI Environment detected - continuing with available Java version")
 			console.log(`  Note: Some features may not work correctly with Java ${majorVersion}`)
 			return true // Allow CI to continue with warning
 		} else {
-			printError(`Java version is ${majorVersion}, but Java 21 is required`)
+			printError(`Java version is ${majorVersion}, but Java 25 is required`)
 			console.log(`  Current Java: ${javaVersion.split("\n")[0]}`)
 			console.log("  Recommended fix:")
-			console.log("  - Windows: Download Java 21 from https://openjdk.org/projects/jdk/21/")
-			console.log("  - macOS: brew install openjdk@21 && export JAVA_HOME=$(/usr/libexec/java_home -v 21)")
+			console.log("  - Windows: Download Java 25 from https://openjdk.org/projects/jdk/25/")
+			console.log("  - macOS: brew install openjdk@25 && export JAVA_HOME=$(/usr/libexec/java_home -v 21)")
 			console.log(
-				"  - Linux: sudo apt install openjdk-21-jdk && export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64",
+				"  - Linux: sudo apt install openjdk-25-jdk && export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64",
 			)
 			return false
 		}
 	}
 
-	printSuccess("Java 21 is installed and active")
+	printSuccess("Java 25 is installed and active")
 	console.log(`  ${javaVersion.split("\n")[0]}`)
 	return true
 }

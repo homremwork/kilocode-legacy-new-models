@@ -173,7 +173,7 @@ jobs:
             - uses: actions/setup-java@v5
               with:
                   distribution: "jetbrains"
-                  java-version: "21"
+                  java-version: "25"
                   check-latest: false
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -199,8 +199,22 @@ jobs:
                       ${{ runner.os }}-turbo-
             - name: Install dependencies
               run: pnpm install --frozen-lockfile
-            - name: Build
-              run: pnpm run jetbrains:build
+            - name: Build production JetBrains package
+              run: pnpm run jetbrains:bundle
               shell: bash
+            - name: Kotlin tests and IntelliJ Plugin Verifier
+              working-directory: jetbrains/plugin
+              run: ./gradlew test verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin -PdebugMode=release
+            - name: Test release archive validator
+              run: python3 -m unittest discover -s jetbrains/plugin/scripts -p 'test_verify_release.py'
+            - name: Verify packaged runtime and platform compatibility
+              run: python3 jetbrains/plugin/scripts/verify_release.py "jetbrains/plugin/build/distributions/$(node jetbrains/plugin/scripts/get_bundle_name.js)"
+            - name: Upload verified JetBrains package
+              uses: actions/upload-artifact@v6
+              with:
+                  name: jetbrains-262-plugin
+                  path: jetbrains/plugin/build/distributions/*.zip
+                  if-no-files-found: error
+                  retention-days: 7
 
 
