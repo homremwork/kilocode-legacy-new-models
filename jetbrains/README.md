@@ -1,6 +1,6 @@
 # JetBrains Plugin Development Setup
 
-**Supported SDK:** IntelliJ IDEA 2026.2.1 (platform 262), Java/JBR 25, Gradle wrapper 9.1.0, Kotlin 2.3.20. The package is restricted to build range `262`–`262.*`; platform 253 and earlier are no longer supported. Use the Gradle wrapper, not the system Gradle installation. If using the existing Nix development shell, supply a Java 25 JDK separately; its pinned package set predates Java 25.
+**Supported SDK:** IntelliJ IDEA 2026.2.1 (platform 262), Java/JBR 25, Gradle wrapper 9.1.0, Kotlin 2.3.20. The package is restricted to build range `262`–`262.*`; platform 253 and earlier are no longer supported. Use the Gradle wrapper, not the system Gradle installation. The existing Nix development shell supplies native build libraries, not an IDE or JDK: its pinned package set predates Java 25. Install Java/JBR 25 separately and export its `JAVA_HOME` before entering the shell.
 
 
 This directory contains the JetBrains plugin implementation for Kilo Code, including both the IntelliJ plugin (Kotlin) and the Extension Host (Node.js/TypeScript).
