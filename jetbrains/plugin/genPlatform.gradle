@@ -19,7 +19,7 @@ tasks.register('genPlatform', Zip) {
         download(project)
     }
     
-    from(new File(project.buildDir, "genPlatform/gen"))
+    from(new File(project.layout.buildDirectory.get().asFile, "genPlatform/gen"))
     into("")
     destinationDirectory = project.projectDir
     archiveFileName = "platform.zip"
@@ -35,7 +35,7 @@ def download(Project project){
 
     def list = [] // node_module directories for multiple platforms
 
-    def projectBuild = new File(project.buildDir,"genPlatform")
+    def projectBuild = new File(project.layout.buildDirectory.get().asFile,"genPlatform")
     projectBuild.mkdirs();
     println "Downloading Windows platform files"
     def windowsZipFile = new File(projectBuild,"windows-x64.zip")
@@ -176,48 +176,5 @@ def mergeDirectories(List<File> dirs, File targetDir, File outputFile = null) {
     if (outputFile && outputContent.length() > 0) {
         outputFile.parentFile.mkdirs()
         outputFile.text = outputContent.toString()
-    }
-}
-
-// buildPlugin archives the output of prepareSandbox. The runtime files are initially
-// assembled in a staging directory named after pluginGroup's final segment ("jetbrains").
-// Merge that staging directory into the actual pluginDirectory using task-provided paths,
-// rather than a product/version-specific idea-sandbox path.
-gradle.projectsEvaluated {
-    tasks.named('prepareSandbox') {
-        doLast {
-            def mode = project.ext.get('debugMode').toString()
-            if (mode == 'idea' || mode == 'none') {
-                return
-            }
-
-            def stagingName = project.findProperty('pluginGroup').toString().split('\\.').last()
-            def stagingDirectory = new File(defaultDestinationDirectory.get().asFile, stagingName)
-            def targetPluginDirectory = pluginDirectory.get().asFile
-
-            if (!stagingDirectory.isDirectory()) {
-                throw new GradleException("Missing staged JetBrains runtime directory: ${stagingDirectory}")
-            }
-
-            project.copy {
-                from(stagingDirectory)
-                into(targetPluginDirectory)
-            }
-            project.delete(stagingDirectory)
-
-            def vscodePlugin = project.ext.get('vscodePlugin').toString()
-            def requiredEntries = ['runtime', 'node_modules', vscodePlugin, 'platform.txt']
-            def missingEntries = requiredEntries.findAll {
-                !new File(targetPluginDirectory, it).exists()
-            }
-
-            if (!missingEntries.isEmpty()) {
-                throw new GradleException(
-                    "Incomplete JetBrains plugin sandbox; missing: ${missingEntries.join(', ')} in ${targetPluginDirectory}",
-                )
-            }
-
-            println "Merged complete runtime payload into ${targetPluginDirectory}"
-        }
     }
 }

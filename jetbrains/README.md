@@ -1,5 +1,8 @@
 # JetBrains Plugin Development Setup
 
+**Supported SDK:** IntelliJ IDEA 2026.2.1 (platform 262), Java/JBR 25, Gradle wrapper 9.1.0, Kotlin 2.3.20. The package is restricted to build range `262`–`262.*`; platform 253 and earlier are no longer supported. Use the Gradle wrapper, not the system Gradle installation. If using the existing Nix development shell, supply a Java 25 JDK separately; its pinned package set predates Java 25.
+
+
 This directory contains the JetBrains plugin implementation for Kilo Code, including both the IntelliJ plugin (Kotlin) and the Extension Host (Node.js/TypeScript).
 
 ## Prerequisites
@@ -8,10 +11,10 @@ Before building the JetBrains plugin, ensure all dependencies are properly confi
 
 ### Required Dependencies
 
-#### 1. Java Development Kit (JDK) 21
+#### 1. Java Development Kit (JDK) 25
 
-- **Required Version**: Java 21 (LTS)
-- **Why**: The plugin build system requires Java 21 for compilation and runtime compatibility
+- **Required Version**: Java 25 (LTS)
+- **Why**: The plugin build system requires Java 25 for compilation and runtime compatibility
 - **Recommended Installation** (SDKMAN - works on macOS/Linux):
 
     ```bash
@@ -19,15 +22,15 @@ Before building the JetBrains plugin, ensure all dependencies are properly confi
     curl -s "https://get.sdkman.io" | bash
     source ~/.sdkman/bin/sdkman-init.sh
 
-    # Install and use Java 21
-    sdk install java 21.0.5-tem
-    sdk use java 21.0.5-tem
+    # Install and use Java 25
+    sdk install java 25.0.1-tem
+    sdk use java 25.0.1-tem
     ```
 
 - **Alternative Installation**:
-    - macOS: `brew install openjdk@21`
-    - Linux: `sudo apt install openjdk-21-jdk` or equivalent
-    - Windows: Download from [Oracle](https://www.oracle.com/java/technologies/javase/jdk21-archive-downloads.html) or [OpenJDK](https://openjdk.org/projects/jdk/21/)
+    - macOS: `brew install openjdk@25`
+    - Linux: `sudo apt install openjdk-25-jdk` or equivalent
+    - Windows: Download from [Oracle](https://www.oracle.com/java/technologies/javase/jdk25-archive-downloads.html) or [OpenJDK](https://openjdk.org/projects/jdk/25/)
 
 #### 2. VSCode Submodule
 
@@ -56,7 +59,7 @@ cd jetbrains/host && pnpm run deps:check
 
 ### Quick Fixes for Common Issues
 
-- **"Unsupported class file major version 68"**: [Install Java 21](#java-version-issues)
+- **"Unsupported class file major version 68"**: [Install Java 25](#java-version-issues)
 - **"slice is not valid mach-o file"**: [Rebuild native modules](#native-module-architecture-mismatch)
 - **"platform.zip file does not exist"**: [Generate platform files](#missing-platformzip)
 
@@ -75,10 +78,10 @@ git submodule update --init --recursive
 
 ```bash
 java -version
-# Should show Java 21.x.x
+# Should show Java 25.x.x
 
 javac -version
-# Should show javac 21.x.x
+# Should show javac 25.x.x
 ```
 
 ### 3. Install Node Dependencies
@@ -198,7 +201,7 @@ Turbo automatically handles:
 ### Java Version Issues
 
 **Problem**: Build fails with "Unsupported class file major version 68" or similar Java version errors
-**Root Cause**: Running Java 24+ instead of required Java 21
+**Root Cause**: Running an incompatible JDK or Gradle version instead of Java 25 and Gradle 9.1+
 
 **Solution**:
 
@@ -209,28 +212,28 @@ Turbo automatically handles:
 curl -s "https://get.sdkman.io" | bash
 source ~/.sdkman/bin/sdkman-init.sh
 
-# Install and use Java 21
-sdk install java 21.0.5-tem
-sdk use java 21.0.5-tem
+# Install and use Java 25
+sdk install java 25.0.1-tem
+sdk use java 25.0.1-tem
 
-# Make Java 21 default (optional)
-sdk default java 21.0.5-tem
+# Make Java 25 default (optional)
+sdk default java 25.0.1-tem
 
 # Verify version
-java -version  # Should show OpenJDK 21.x.x
+java -version  # Should show OpenJDK 25.x.x
 ```
 
 #### Option 2: Using Homebrew (macOS Alternative)
 
 ```bash
-# Install Java 21
-brew install openjdk@21
+# Install Java 25
+brew install openjdk@25
 
 # Set JAVA_HOME for current session
-export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 
 # Add to shell profile for persistence
-echo 'export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home' >> ~/.zshrc
+echo 'export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home' >> ~/.zshrc
 
 # Verify version
 java -version
@@ -239,11 +242,11 @@ java -version
 #### Option 3: Manual JAVA_HOME Setup
 
 ```bash
-# Find Java 21 installation
+# Find Java 25 installation
 /usr/libexec/java_home -V
 
-# Set JAVA_HOME to Java 21 path
-export JAVA_HOME=$(/usr/libexec/java_home -v 21)
+# Set JAVA_HOME to Java 25 path
+export JAVA_HOME=$(/usr/libexec/java_home -v 25)
 ```
 
 ### VSCode Submodule Not Initialized
@@ -338,7 +341,7 @@ npm ls --omit=dev --all --parseable --prefix ../resources > ./prodDep.txt
 3. **Testing**: Build with `debugMode=none` for CI/testing
 4. **Release**: Generate platform files and build with `debugMode=release`
 
-**Automatic Dependency Management**: The build system now automatically verifies and sets up all required dependencies (Java 21, VSCode submodule, Node.js, etc.) before each build, ensuring a smooth development experience.
+**Automatic Dependency Management**: The build system now automatically verifies and sets up all required dependencies (Java 25, VSCode submodule, Node.js, etc.) before each build, ensuring a smooth development experience.
 
 ## Environment Variables
 
@@ -377,3 +380,16 @@ When making changes to the JetBrains plugin:
 - `jetbrains/plugin/scripts/sync_version.js`: Version synchronization utility
 
 For more detailed build information, see the individual `package.json` and `build.gradle.kts` files in the respective directories.
+
+## Verify the production ZIP (262)
+
+From the repository root, with Java/JBR 25 selected and Git LFS/submodules initialized:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run jetbrains:bundle
+(cd jetbrains/plugin && ./gradlew test verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin -PdebugMode=release)
+python3 jetbrains/plugin/scripts/verify_release.py "jetbrains/plugin/build/distributions/$(node jetbrains/plugin/scripts/get_bundle_name.js)"
+```
+
+The archive check validates the plugin ID, build range, Java 25 class files, Node host, extension, webview assets and native platform payload. CI uses the same production bundle and verifier. Install the generated ZIP into a 2026.2 IDE to smoke-test the chat, editor, terminal, and task cancellation; static verification does not launch or exercise the UI.
