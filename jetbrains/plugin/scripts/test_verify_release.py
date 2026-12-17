@@ -12,7 +12,7 @@ from verify_release import PLATFORMS, PLUGIN_CLASS, verify
 
 class ReleaseArchiveTest(unittest.TestCase):
     def make_archive(self, directory, *, since="262", major=69, omit=None,
-                     plugin_id="ai.kilocode.jetbrains"):
+                     plugin_id="ai.kilocode.jetbrains", extra_entries=None):
         descriptor = f"""<idea-plugin><id>{plugin_id}</id><version>5.19.7</version>
           <idea-version since-build="{since}" until-build="262.*"/>
           <depends>com.intellij.modules.platform</depends>
@@ -32,6 +32,7 @@ class ReleaseArchiveTest(unittest.TestCase):
             "platform.txt": "native.node\n",
             **{f"node_modules/native.node{platform}": "native" for platform in PLATFORMS},
         }
+        entries.update(extra_entries or {})
         path = Path(directory) / "plugin.zip"
         with ZipFile(path, "w") as archive:
             for name, value in entries.items():
@@ -52,6 +53,21 @@ class ReleaseArchiveTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(ValueError, "Missing native payload"):
                 verify(self.make_archive(directory, omit="node_modules/native.nodedarwin-arm64"))
+
+    def test_missing_one_manifest_variant_even_when_other_modules_cover_every_platform(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "darwin-arm64: second.node"):
+                verify(self.make_archive(directory, extra_entries={
+                    "platform.txt": "native.node\nsecond.node\n",
+                    **{f"node_modules/second.node{platform}": "native"
+                       for platform in PLATFORMS if platform != "darwin-arm64"},
+                }))
+
+    def test_recovery_copy_satisfies_native_initializer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            verify(self.make_archive(directory,
+                omit="node_modules/native.nodedarwin-arm64",
+                extra_entries={"node_modules/native-modules/darwin-arm64/native.node": "native"}))
 
     def test_reject_legacy_descriptor(self):
         with tempfile.TemporaryDirectory() as directory:
