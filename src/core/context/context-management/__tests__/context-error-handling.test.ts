@@ -116,6 +116,47 @@ describe("checkContextWindowExceededError", () => {
 		})
 	})
 
+	describe("Stream-wrapped context errors", () => {
+		it("should detect an explicit context overflow without an HTTP status", () => {
+			expect(
+				checkContextWindowExceededError(new Error("Your input exceeds the context window of this model")),
+			).toBe(true)
+		})
+
+		it("should detect a context error in the original cause", () => {
+			const error = new Error("Stream processing failed", {
+				cause: { code: "context_length_exceeded" },
+			})
+			expect(checkContextWindowExceededError(error)).toBe(true)
+		})
+
+		it("should ignore non-400 HTTP errors even when the cause indicates context overflow", () => {
+			const error = Object.assign(
+				new Error("Request failed", { cause: new Error("context length exceeded") }),
+				{ status: 429 },
+			)
+			expect(checkContextWindowExceededError(error)).toBe(false)
+		})
+
+		it("should handle throwing property access in a nested cause", () => {
+			const error = new Error("Stream processing failed", {
+				cause: {
+					get status() {
+						throw new Error("Property access error")
+					},
+					message: "context length exceeded",
+				},
+			})
+			expect(checkContextWindowExceededError(error)).toBe(false)
+		})
+
+		it("should handle circular cause chains", () => {
+			const error = new Error("Stream processing failed")
+			error.cause = error
+			expect(checkContextWindowExceededError(error)).toBe(false)
+		})
+	})
+
 	describe("Anthropic errors", () => {
 		it("should detect Anthropic context window error", () => {
 			const error = {

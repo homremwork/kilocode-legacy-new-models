@@ -855,6 +855,7 @@ const ApiOptions = ({
 
 			{(selectedProvider === "openai" || selectedProvider === "openai-responses") /* kilocode_change */ && (
 				<OpenAICompatible
+					profileName={`${selectedProvider}:${currentApiConfigName ?? ""}`}
 					apiConfiguration={apiConfiguration}
 					setApiConfigurationField={setApiConfigurationField}
 					organizationAllowList={organizationAllowList}

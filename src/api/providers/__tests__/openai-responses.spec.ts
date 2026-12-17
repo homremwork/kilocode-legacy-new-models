@@ -75,6 +75,48 @@ describe("OpenAiCompatibleResponsesHandler", () => {
 		expect(handler.getModel().id).toBe("gpt-4o")
 	})
 
+	it("applies custom JSON and normalizes effort in SDK and completion requests", async () => {
+		const handler = new OpenAiCompatibleResponsesHandler({
+			openAiApiKey: "test-key",
+			openAiModelId: "test-model",
+			openAiCustomModelInfo: {
+				contextWindow: 128000,
+				maxTokens: 4096,
+				supportsPromptCache: false,
+				supportsReasoningEffort: ["low", "medium"],
+				reasoningEffort: "medium",
+			},
+			reasoningEffort: "minimal",
+			openAiCustomParams: { extra: { enabled: true }, stream: false, input: "invalid", store: true },
+		})
+		mockResponsesCreate.mockResolvedValueOnce({
+			[Symbol.asyncIterator]: async function* () {
+				yield { type: "response.text.delta", delta: "test" }
+			},
+		})
+		for await (const _chunk of handler.createMessage(systemPrompt, messages)) {
+		}
+		expect(mockResponsesCreate.mock.calls[0][0]).toMatchObject({
+			model: "test-model",
+			stream: true,
+			store: false,
+			extra: { enabled: true },
+			reasoning: { effort: "low", summary: "auto" },
+		})
+		expect(mockResponsesCreate.mock.calls[0][0].input).toEqual(expect.any(Array))
+
+		mockResponsesCreate.mockResolvedValueOnce({
+			output: [{ type: "message", content: [{ type: "output_text", text: "test" }] }],
+		})
+		expect(await handler.completePrompt("test")).toBe("test")
+		expect(mockResponsesCreate.mock.calls[1][0]).toMatchObject({
+			stream: false,
+			store: false,
+			extra: { enabled: true },
+			reasoning: { effort: "low" },
+		})
+	})
+
 	it("streams responses via fetch fallback", async () => {
 		const handler = new OpenAiCompatibleResponsesHandler({
 			openAiApiKey: "test-key",

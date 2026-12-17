@@ -313,3 +313,50 @@ describe("OpenAICompatible Component - includeMaxTokens checkbox", () => {
 		})
 	})
 })
+
+describe("OpenAICompatible custom request settings", () => {
+	it("retains the last valid settings and resets local drafts when changing profiles", () => {
+		const onChange = vi.fn()
+		const props = {
+			setApiConfigurationField: onChange,
+			organizationAllowList: { allowAll: true, providers: {} },
+		}
+		const first: ProviderSettings = { apiProvider: "openai", openAiCustomParams: { top_p: 0.8 } }
+		const { rerender } = render(<OpenAICompatible {...props} profileName="first" apiConfiguration={first} />)
+		const editor = screen.getByRole("textbox", { name: "settings:providers.customParams" })
+		expect(editor).toHaveValue(JSON.stringify(first.openAiCustomParams, null, 2))
+
+		fireEvent.change(editor, { target: { value: "{" } })
+		expect(screen.getByRole("alert")).toHaveTextContent("settings:providers.customParamsInvalid")
+		expect(onChange).not.toHaveBeenCalledWith("openAiCustomParams", expect.anything())
+
+		fireEvent.change(editor, { target: { value: '{"stream":false}' } })
+		expect(screen.getByRole("alert")).toHaveTextContent("settings:providers.customParamsReserved")
+		expect(onChange).not.toHaveBeenCalledWith("openAiCustomParams", expect.anything())
+
+		fireEvent.change(editor, { target: { value: '{"enable_thinking":true}' } })
+		expect(onChange).toHaveBeenCalledWith("openAiCustomParams", { enable_thinking: true })
+
+		rerender(<OpenAICompatible {...props} profileName="second" apiConfiguration={{ apiProvider: "openai", openAiCustomParams: { top_p: 0.8 } }} />)
+		expect(screen.getByRole("textbox", { name: "settings:providers.customParams" })).toHaveValue(
+			JSON.stringify(first.openAiCustomParams, null, 2),
+		)
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+	})
+
+	it("offers reasoning replay for Chat Completions but not Responses", () => {
+		const onChange = vi.fn()
+		const props = {
+			setApiConfigurationField: onChange,
+			organizationAllowList: { allowAll: true, providers: {} },
+		}
+		const { rerender } = render(<OpenAICompatible {...props} apiConfiguration={{ apiProvider: "openai" }} />)
+		const checkbox = screen.getByTestId("checkbox-input-settings:providers.includereasoningcontent")
+		expect(checkbox).not.toBeChecked()
+		fireEvent.click(checkbox)
+		expect(onChange).toHaveBeenCalledWith("openAiIncludeReasoningContent", true)
+
+		rerender(<OpenAICompatible {...props} apiConfiguration={{ apiProvider: "openai-responses" }} />)
+		expect(screen.queryByTestId("checkbox-input-settings:providers.includereasoningcontent")).not.toBeInTheDocument()
+	})
+})

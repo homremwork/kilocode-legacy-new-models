@@ -1,6 +1,8 @@
 import { Anthropic } from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 
+import { splitOpenAiReasoningText } from "./openai-format"
+
 type ContentPartText = OpenAI.Chat.ChatCompletionContentPartText
 type ContentPartImage = OpenAI.Chat.ChatCompletionContentPartImage
 type UserMessage = OpenAI.Chat.ChatCompletionUserMessageParam
@@ -38,7 +40,7 @@ export type DeepSeekAssistantMessage = AssistantMessage & {
  */
 export function convertToR1Format(
 	messages: AnthropicMessage[],
-	options?: { mergeToolResultText?: boolean },
+	options?: { mergeToolResultText?: boolean; includeReasoningContent?: boolean },
 ): Message[] {
 	const result: Message[] = []
 
@@ -175,10 +177,17 @@ export function convertToR1Format(
 				const textParts: string[] = []
 				const toolCalls: OpenAI.Chat.ChatCompletionMessageToolCall[] = []
 				let extractedReasoning: string | undefined
+				const reasoningParts: string[] = []
 
 				for (const part of message.content) {
 					if (part.type === "text") {
-						textParts.push(part.text)
+						if (options?.includeReasoningContent) {
+							const separated = splitOpenAiReasoningText(part.text)
+							textParts.push(separated.content)
+							reasoningParts.push(...separated.reasoning)
+						} else {
+							textParts.push(part.text)
+						}
 					} else if (part.type === "tool_use") {
 						toolCalls.push({
 							id: part.id,
@@ -188,14 +197,20 @@ export function convertToR1Format(
 								arguments: JSON.stringify(part.input),
 							},
 						})
-					} else if ((part as any).type === "reasoning" && (part as any).text) {
-						// Extract reasoning from content blocks (Task stores it this way)
-						extractedReasoning = (part as any).text
+					} else if ((part as any).type === "reasoning") {
+						// Task stores plaintext reasoning as a custom content block.
+						const thought = (part as any).text || (part as any).thinking
+						if (typeof thought === "string") {
+							extractedReasoning = thought
+							reasoningParts.push(thought)
+						}
+					} else if (options?.includeReasoningContent && part.type === "thinking") {
+						reasoningParts.push(part.thinking)
 					}
 				}
 
 				// Use reasoning from content blocks if not provided at top level
-				const finalReasoning = reasoningContent || extractedReasoning
+				const finalReasoning = reasoningContent ?? (options?.includeReasoningContent ? reasoningParts.join("\n") : extractedReasoning)
 
 				const assistantMessage: DeepSeekAssistantMessage = {
 					role: "assistant",
@@ -224,22 +239,25 @@ export function convertToR1Format(
 				}
 			} else {
 				// Simple string content
+				const separated = options?.includeReasoningContent ? splitOpenAiReasoningText(message.content) : undefined
+				const content = separated?.content ?? message.content
+				const finalReasoning = reasoningContent ?? separated?.reasoning.join("\n")
 				const lastMessage = result[result.length - 1]
 				if (lastMessage?.role === "assistant" && !(lastMessage as any).tool_calls) {
 					if (typeof lastMessage.content === "string") {
-						lastMessage.content += `\n${message.content}`
+						lastMessage.content += `\n${content}`
 					} else {
-						lastMessage.content = message.content
+						lastMessage.content = content
 					}
 					// Preserve reasoning_content from the new message if present
-					if (reasoningContent) {
-						;(lastMessage as DeepSeekAssistantMessage).reasoning_content = reasoningContent
+					if (finalReasoning) {
+						;(lastMessage as DeepSeekAssistantMessage).reasoning_content = finalReasoning
 					}
 				} else {
 					const assistantMessage: DeepSeekAssistantMessage = {
 						role: "assistant",
-						content: message.content,
-						...(reasoningContent && { reasoning_content: reasoningContent }),
+						content,
+						...(finalReasoning && { reasoning_content: finalReasoning }),
 					}
 					result.push(assistantMessage)
 				}

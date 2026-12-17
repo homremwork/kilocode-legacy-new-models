@@ -25,6 +25,8 @@ import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata } from "../index"
 import { getApiRequestTimeout } from "./utils/timeout-config"
 import { handleOpenAIError } from "./utils/openai-error-handler"
+import { applyOpenAiCustomParams } from "./utils/openai-custom-params"
+import { normalizeOpenAiReasoningEffort } from "./utils/openai-reasoning-effort"
 
 // TODO: Rename this to OpenAICompatibleHandler. Also, I think the
 // `OpenAINativeHandler` can subclass from this, since it's obviously
@@ -85,7 +87,8 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		messages: Anthropic.Messages.MessageParam[],
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
-		const { info: modelInfo, reasoning } = this.getModel()
+		const { info: modelInfo } = this.getModel()
+		const reasoning = this.getRequestReasoning(modelInfo)
 		const modelUrl = this.options.openAiBaseUrl ?? ""
 		const modelId = this.options.openAiModelId ?? ""
 		const enabledR1Format = this.options.openAiR1FormatEnabled ?? false
@@ -107,7 +110,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			let convertedMessages
 
 			if (deepseekReasoner) {
-				convertedMessages = convertToR1Format([{ role: "user", content: systemPrompt }, ...messages])
+				convertedMessages = convertToR1Format([{ role: "user", content: systemPrompt }, ...messages], this.getReasoningHistoryOptions())
 			} else {
 				if (modelInfo.supportsPromptCache) {
 					systemMessage = {
@@ -123,7 +126,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					}
 				}
 
-				convertedMessages = [systemMessage, ...convertToOpenAiMessages(messages)]
+				convertedMessages = [systemMessage, ...convertToOpenAiMessages(messages, this.getReasoningHistoryOptions())]
 
 				if (modelInfo.supportsPromptCache) {
 					// Note: the following logic is copied from openrouter:
@@ -164,8 +167,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				...(metadata?.tools && { tools: this.convertToolsForOpenAI(metadata.tools) }),
 				...(metadata?.tool_choice && { tool_choice: metadata.tool_choice }),
 				...(metadata?.toolProtocol === "native" &&
-					metadata.parallelToolCalls === true && {
-						parallel_tool_calls: true,
+					metadata.tools?.length &&
+					metadata.parallelToolCalls !== undefined && {
+						parallel_tool_calls: metadata.parallelToolCalls,
 					}),
 			}
 
@@ -175,7 +179,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			let stream
 			try {
 				stream = await this.client.chat.completions.create(
-					requestOptions,
+					applyOpenAiCustomParams(requestOptions, this.options.openAiCustomParams),
 					isAzureAiInference ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {},
 				)
 			} catch (error) {
@@ -237,13 +241,15 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			const requestOptions: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
 				model: modelId,
 				messages: deepseekReasoner
-					? convertToR1Format([{ role: "user", content: systemPrompt }, ...messages])
-					: [systemMessage, ...convertToOpenAiMessages(messages)],
+					? convertToR1Format([{ role: "user", content: systemPrompt }, ...messages], this.getReasoningHistoryOptions())
+					: [systemMessage, ...convertToOpenAiMessages(messages, this.getReasoningHistoryOptions())],
+				...reasoning,
 				...(metadata?.tools && { tools: this.convertToolsForOpenAI(metadata.tools) }),
 				...(metadata?.tool_choice && { tool_choice: metadata.tool_choice }),
 				...(metadata?.toolProtocol === "native" &&
-					metadata.parallelToolCalls === true && {
-						parallel_tool_calls: true,
+					metadata.tools?.length &&
+					metadata.parallelToolCalls !== undefined && {
+						parallel_tool_calls: metadata.parallelToolCalls,
 					}),
 			}
 
@@ -253,7 +259,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			let response
 			try {
 				response = await this.client.chat.completions.create(
-					requestOptions,
+					applyOpenAiCustomParams(requestOptions, this.options.openAiCustomParams),
 					this._isAzureAiInference(modelUrl) ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {},
 				)
 			} catch (error) {
@@ -263,11 +269,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			// kilocode_change start: reasoning
 			const message = response.choices[0]?.message
 			if (message) {
-				if ("reasoning" in message && typeof message.reasoning === "string") {
-					yield {
-						type: "reasoning",
-						text: message.reasoning,
-					}
+				const reasoningText = this.getReasoningText(message)
+				if (reasoningText) {
+					yield { type: "reasoning", text: reasoningText }
 				}
 				if (message.content) {
 					yield {
@@ -313,6 +317,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		const info: ModelInfo = {
 			...NATIVE_TOOL_DEFAULTS,
 			...(this.options.openAiCustomModelInfo ?? openAiModelInfoSaneDefaults),
+			...(this.options.openAiIncludeReasoningContent && { preserveReasoning: true }),
 		}
 		const params = getModelParams({ format: "openai", modelId: id, model: info, settings: this.options })
 		return { id, info, ...params }
@@ -327,6 +332,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			const requestOptions: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
 				model: model.id,
 				messages: [{ role: "user", content: prompt }],
+				...this.getRequestReasoning(modelInfo),
 			}
 
 			// Add max_tokens if needed
@@ -335,7 +341,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			let response
 			try {
 				response = await this.client.chat.completions.create(
-					requestOptions,
+					applyOpenAiCustomParams(requestOptions, this.options.openAiCustomParams),
 					isAzureAiInference ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {},
 				)
 			} catch (error) {
@@ -350,6 +356,27 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 
 			throw error
 		}
+	}
+
+	private getReasoningHistoryOptions() {
+		const enabled = this.options.openAiIncludeReasoningContent === true
+		return { includeReasoningContent: enabled, mergeToolResultText: enabled }
+	}
+
+	private getRequestReasoning(model: ModelInfo): Pick<OpenAI.Chat.ChatCompletionCreateParams, "reasoning_effort"> {
+		if (this.options.enableReasoningEffort === false) return {}
+		const effort = normalizeOpenAiReasoningEffort(model, this.options.reasoningEffort)
+		return effort ? { reasoning_effort: effort as OpenAI.Chat.ChatCompletionCreateParams["reasoning_effort"] } : {}
+	}
+
+	private getReasoningText(message: unknown): string | undefined {
+		if (!message || typeof message !== "object") return undefined
+		const data = message as Record<string, unknown>
+		return typeof data.reasoning_content === "string"
+			? data.reasoning_content
+			: typeof data.reasoning === "string"
+				? data.reasoning
+				: undefined
 	}
 
 	private async *handleO3FamilyMessage(
@@ -371,17 +398,18 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						role: "developer",
 						content: `Formatting re-enabled\n${systemPrompt}`,
 					},
-					...convertToOpenAiMessages(messages),
+					...convertToOpenAiMessages(messages, this.getReasoningHistoryOptions()),
 				],
 				stream: true,
 				...(isGrokXAI ? {} : { stream_options: { include_usage: true } }),
-				reasoning_effort: modelInfo.reasoningEffort as "low" | "medium" | "high" | undefined,
+				...this.getRequestReasoning(modelInfo),
 				temperature: undefined,
 				...(metadata?.tools && { tools: this.convertToolsForOpenAI(metadata.tools) }),
 				...(metadata?.tool_choice && { tool_choice: metadata.tool_choice }),
 				...(metadata?.toolProtocol === "native" &&
-					metadata.parallelToolCalls === true && {
-						parallel_tool_calls: true,
+					metadata.tools?.length &&
+					metadata.parallelToolCalls !== undefined && {
+						parallel_tool_calls: metadata.parallelToolCalls,
 					}),
 			}
 
@@ -393,7 +421,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			let stream
 			try {
 				stream = await this.client.chat.completions.create(
-					requestOptions,
+					applyOpenAiCustomParams(requestOptions, this.options.openAiCustomParams),
 					methodIsAzureAiInference ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {},
 				)
 			} catch (error) {
@@ -409,15 +437,16 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						role: "developer",
 						content: `Formatting re-enabled\n${systemPrompt}`,
 					},
-					...convertToOpenAiMessages(messages),
+					...convertToOpenAiMessages(messages, this.getReasoningHistoryOptions()),
 				],
-				reasoning_effort: modelInfo.reasoningEffort as "low" | "medium" | "high" | undefined,
+				...this.getRequestReasoning(modelInfo),
 				temperature: undefined,
 				...(metadata?.tools && { tools: this.convertToolsForOpenAI(metadata.tools) }),
 				...(metadata?.tool_choice && { tool_choice: metadata.tool_choice }),
 				...(metadata?.toolProtocol === "native" &&
-					metadata.parallelToolCalls === true && {
-						parallel_tool_calls: true,
+					metadata.tools?.length &&
+					metadata.parallelToolCalls !== undefined && {
+						parallel_tool_calls: metadata.parallelToolCalls,
 					}),
 			}
 
@@ -429,7 +458,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			let response
 			try {
 				response = await this.client.chat.completions.create(
-					requestOptions,
+					applyOpenAiCustomParams(requestOptions, this.options.openAiCustomParams),
 					methodIsAzureAiInference ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {},
 				)
 			} catch (error) {
@@ -437,6 +466,10 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			}
 
 			const message = response.choices?.[0]?.message
+			const reasoningText = this.getReasoningText(message)
+			if (reasoningText) {
+				yield { type: "reasoning", text: reasoningText }
+			}
 			if (message?.tool_calls) {
 				for (const toolCall of message.tool_calls) {
 					if (toolCall.type === "function") {
@@ -466,6 +499,10 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			const finishReason = chunk.choices?.[0]?.finish_reason
 
 			if (delta) {
+				const reasoningText = this.getReasoningText(delta)
+				if (reasoningText) {
+					yield { type: "reasoning", text: reasoningText }
+				}
 				if (delta.content) {
 					yield {
 						type: "text",

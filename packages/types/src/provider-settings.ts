@@ -327,6 +327,30 @@ const vertexSchema = apiModelIdProviderModelSchema.extend({
 	vertex1MContext: z.boolean().optional(), // Enable 'context-1m-2025-08-07' beta for 1M context window.
 })
 
+// Request envelope and tool-routing fields are owned by the extension.
+export const OPENAI_RESERVED_REQUEST_PARAMS = [
+	"model",
+	"messages",
+	"input",
+	"instructions",
+	"stream",
+	"stream_options",
+	"tools",
+	"tool_choice",
+	"parallel_tool_calls",
+	"functions",
+	"function_call",
+	"n",
+	"store",
+	"background",
+	"previous_response_id",
+	"conversation",
+	"include",
+	"__proto__",
+	"constructor",
+	"prototype",
+] as const
+
 const openAiSchema = baseProviderSettingsSchema.extend({
 	openAiBaseUrl: z.string().optional(),
 	openAiApiKey: z.string().optional(),
@@ -338,6 +362,8 @@ const openAiSchema = baseProviderSettingsSchema.extend({
 	openAiStreamingEnabled: z.boolean().optional(),
 	openAiHostHeader: z.string().optional(), // Keep temporarily for backward compatibility during migration.
 	openAiHeaders: z.record(z.string(), z.string()).optional(),
+	openAiCustomParams: z.record(z.string(), z.unknown()).optional(),
+	openAiIncludeReasoningContent: z.boolean().optional(),
 })
 
 // kilocode_change start
@@ -353,6 +379,7 @@ const openAiResponsesSchema = baseProviderSettingsSchema.extend({
 	openAiStreamingEnabled: z.boolean().optional(),
 	openAiHostHeader: z.string().optional(), // Keep temporarily for backward compatibility during migration.
 	openAiHeaders: z.record(z.string(), z.string()).optional(),
+	openAiCustomParams: z.record(z.string(), z.unknown()).optional(),
 })
 // kilocode_change end
 

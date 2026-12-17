@@ -271,6 +271,8 @@ export interface ConvertToOpenAiMessagesOptions {
 	 * reasoning_content. Default is false for backward compatibility.
 	 */
 	mergeToolResultText?: boolean
+	/** Replay plain-text reasoning in the separate Chat Completions field. */
+	includeReasoningContent?: boolean
 }
 
 // kilocode_change start
@@ -287,6 +289,16 @@ type ReasoningBlockParam = {
 
 function isReasoningBlockParam(part: unknown): part is ReasoningBlockParam {
 	return typeof part === "object" && part !== null && (part as { type?: unknown }).type === "reasoning"
+}
+
+/** Separate legacy tagged reasoning without altering ordinary assistant text. */
+export function splitOpenAiReasoningText(text: string): { content: string; reasoning: string[] } {
+	const reasoning: string[] = []
+	const content = text.replace(/<think>([\s\S]*?)<\/think>/g, (_match, thought: string) => {
+		reasoning.push(thought)
+		return ""
+	})
+	return { content, reasoning }
 }
 
 export function convertToOpenAiMessages(
@@ -323,12 +335,24 @@ export function convertToOpenAiMessages(
 			// If a message also contains reasoning_details (Gemini 3 / xAI / o-series, etc.),
 			// we must preserve it here as well.
 			const messageWithDetails = anthropicMessage as any
-			const baseMessage: OpenAI.Chat.ChatCompletionMessageParam & { reasoning_details?: any[] } = {
+			const baseMessage: OpenAI.Chat.ChatCompletionMessageParam & {
+				reasoning_details?: any[]
+				reasoning_content?: string
+			} = {
 				role: anthropicMessage.role,
 				content: anthropicMessage.content,
 			}
 
 			if (anthropicMessage.role === "assistant") {
+				if (options?.includeReasoningContent) {
+					const { content, reasoning } = splitOpenAiReasoningText(anthropicMessage.content)
+					baseMessage.content = content
+					const savedReasoning = messageWithDetails.reasoning_content
+					if (typeof savedReasoning === "string" || reasoning.length > 0) {
+						baseMessage.reasoning_content =
+							typeof savedReasoning === "string" ? savedReasoning : reasoning.join("\n")
+					}
+				}
 				const mapped = mapReasoningDetails(messageWithDetails.reasoning_details)
 				if (mapped) {
 					;(baseMessage as any).reasoning_details = mapped
@@ -485,19 +509,28 @@ export function convertToOpenAiMessages(
 
 				// Process non-tool messages
 				let content: string | undefined
+				const reasoningParts: string[] = []
 				if (nonToolMessages.length > 0) {
 					content = nonToolMessages
 						.map((part) => {
 							if (part.type === "image") {
 								return "" // impossible as the assistant cannot send images
-							} else if (part.type === "thinking") {
-								return "<think>" + part.thinking + "</think>"
-							} else if (part.type === "reasoning") {
-								// kilocode_change - support custom "reasoning" type used by some providers
-								return "<think>" + (part.text || part.thinking || "") + "</think>"
+							} else if (part.type === "thinking" || part.type === "reasoning") {
+								const thought = part.type === "thinking" ? part.thinking : part.text || part.thinking || ""
+								if (options?.includeReasoningContent) {
+									reasoningParts.push(thought)
+									return undefined
+								}
+								return "<think>" + thought + "</think>"
+							}
+							if (options?.includeReasoningContent) {
+								const separated = splitOpenAiReasoningText(part.text)
+								reasoningParts.push(...separated.reasoning)
+								return separated.content
 							}
 							return part.text
 						})
+						.filter((part) => part !== undefined)
 						.join("\n")
 				}
 
@@ -534,6 +567,7 @@ export function convertToOpenAiMessages(
 				// when sending messages back to some APIs.
 				const baseMessage: OpenAI.Chat.ChatCompletionAssistantMessageParam & {
 					reasoning_details?: any[]
+					reasoning_content?: string
 				} = {
 					role: "assistant",
 					// Use empty string instead of undefined for providers like Gemini (via OpenRouter)
@@ -546,6 +580,14 @@ export function convertToOpenAiMessages(
 				const mapped = mapReasoningDetails(messageWithDetails.reasoning_details)
 				if (mapped) {
 					baseMessage.reasoning_details = mapped
+				}
+
+				if (options?.includeReasoningContent) {
+					const savedReasoning = messageWithDetails.reasoning_content
+					if (typeof savedReasoning === "string" || reasoningParts.length > 0) {
+						baseMessage.reasoning_content =
+							typeof savedReasoning === "string" ? savedReasoning : reasoningParts.join("\n")
+					}
 				}
 
 				// Add tool_calls after reasoning_details

@@ -1,6 +1,8 @@
 // npx vitest run api/providers/__tests__/openai-codex.spec.ts
 
 import { OpenAiCodexHandler } from "../openai-codex"
+import { openAiCodexOAuthManager } from "../../../integrations/openai-codex/oauth"
+import type { ApiHandlerOptions } from "../../../shared/api"
 
 describe("OpenAiCodexHandler.getModel", () => {
 	it.each([
@@ -125,5 +127,75 @@ describe("OpenAiCodexHandler.getModel", () => {
 
 		expect(model.id).toBe("gpt-5.5")
 		expect(model.info).toBeDefined()
+	})
+})
+
+
+describe("OpenAiCodexHandler request reasoning effort", () => {
+	beforeEach(() => {
+		vi.spyOn(openAiCodexOAuthManager, "getAccessToken").mockResolvedValue("test-token")
+		vi.spyOn(openAiCodexOAuthManager, "getAccountId").mockResolvedValue("test-account")
+	})
+
+	afterEach(() => {
+		vi.restoreAllMocks()
+		vi.unstubAllGlobals()
+	})
+
+	it.each([
+		["gpt-6.3-astra", "none", "low"],
+		["gpt-6.3-astra", "minimal", "low"],
+		["gpt-6.3-astra", "persistent", "persistent"],
+		["gpt-6.2-sol", "persistent", "low"],
+		["gpt-6.3-astra", "ultra", "ultra"],
+		["gpt-6.3-astra", "disable", undefined],
+		["gpt-5.1", "none", undefined],
+	] as const)("normalizes %s / %s on the wire", async (apiModelId, reasoningEffort, expected) => {
+		const options: ApiHandlerOptions = { apiModelId, reasoningEffort }
+		const handler = new OpenAiCodexHandler(options)
+		const event = {
+			type: "response.output_item.done",
+			item: { type: "message", content: [{ type: "output_text", text: "test" }] },
+		}
+		const create = vi.fn().mockResolvedValueOnce({
+			[Symbol.asyncIterator]: async function* () {
+				yield event
+			},
+		})
+		;(handler as any).client = { responses: { create } }
+
+		const sdkChunks = []
+		for await (const chunk of handler.createMessage("system", [{ role: "user", content: "test" }])) {
+			sdkChunks.push(chunk)
+		}
+		expect(create).toHaveBeenCalledTimes(1)
+		const sdkBody = create.mock.calls[0][0]
+		expect(sdkBody.stream).toBe(true)
+		expect(sdkBody.reasoning?.effort).toBe(expected)
+		expect(sdkChunks).toContainEqual({ type: "text", text: "test" })
+
+		// Codex requires streaming. Exercise its real manual SSE fallback instead
+		// of the deliberately disabled non-streaming completePrompt method.
+		create.mockRejectedValueOnce(new Error("SDK not available"))
+		const fetchMock = vi.fn().mockResolvedValue({
+			ok: true,
+			body: new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`))
+					controller.close()
+				},
+			}),
+		})
+		vi.stubGlobal("fetch", fetchMock)
+		const fallbackChunks = []
+		for await (const chunk of handler.createMessage("system", [{ role: "user", content: "test" }])) {
+			fallbackChunks.push(chunk)
+		}
+		expect(create).toHaveBeenCalledTimes(2)
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		const fallbackBody = JSON.parse(fetchMock.mock.calls[0][1].body)
+		expect(fallbackBody.stream).toBe(true)
+		expect(fallbackBody.reasoning?.effort).toBe(expected)
+		expect(fallbackChunks).toContainEqual({ type: "text", text: "test" })
 	})
 })

@@ -121,10 +121,12 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				this.startHotTimer(line)
 			}
 
+			// Stream exhaustion does not establish a successful process exit.
+			let result: Awaited<ReturnType<typeof execa>> | undefined
 			if (this.aborted) {
 				let timeoutId: NodeJS.Timeout | undefined
 
-				const kill = new Promise<void>((resolve) => {
+				const kill = new Promise<undefined>((resolve) => {
 					console.log(`[ExecaTerminalProcess#run] SIGKILL -> ${this.pid}`)
 
 					timeoutId = setTimeout(() => {
@@ -132,34 +134,36 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 							this.subprocess?.kill("SIGKILL")
 						} catch (e) {}
 
-						resolve()
+						resolve(undefined)
 					}, 5_000)
 				})
 
 				try {
-					await Promise.race([this.subprocess, kill])
-				} catch (error) {
-					console.log(
-						`[ExecaTerminalProcess#run] subprocess termination error: ${error instanceof Error ? error.message : String(error)}`,
-					)
+					result = await Promise.race([this.subprocess, kill])
+				} finally {
+					if (timeoutId) {
+						clearTimeout(timeoutId)
+					}
 				}
-
-				if (timeoutId) {
-					clearTimeout(timeoutId)
-				}
+			} else {
+				result = await this.subprocess
 			}
 
-			this.emit("shell_execution_complete", { exitCode: 0 })
+			// A kill timeout leaves the actual exit status unknown, not zero.
+			this.emit("shell_execution_complete", {
+				exitCode: result?.exitCode,
+				...(result?.signal && { signalName: result.signal }),
+			})
 		} catch (error) {
 			if (error instanceof ExecaError) {
 				console.error(`[ExecaTerminalProcess#run] shell execution error: ${error.message}`)
-				this.emit("shell_execution_complete", { exitCode: error.exitCode ?? 0, signalName: error.signal })
+				this.emit("shell_execution_complete", { exitCode: error.exitCode, signalName: error.signal })
 			} else {
 				console.error(
 					`[ExecaTerminalProcess#run] shell execution error: ${error instanceof Error ? error.message : String(error)}`,
 				)
 
-				this.emit("shell_execution_complete", { exitCode: 1 })
+				this.emit("shell_execution_complete", { exitCode: undefined })
 			}
 			this.subprocess = undefined
 		}

@@ -74,11 +74,89 @@ describe("OpenAiHandler native tools", () => {
 			}),
 			expect.anything(),
 		)
-		// Verify parallel_tool_calls is NOT included when parallelToolCalls is not explicitly true
+		// Verify parallel_tool_calls is NOT included when parallelToolCalls is undefined
 		// This is required for LiteLLM/Bedrock compatibility (see COM-406)
 		const callArgs = mockCreate.mock.calls[0][0]
 		expect(callArgs).not.toHaveProperty("parallel_tool_calls")
 	})
+})
+
+describe("OpenAiHandler parallel tool calls", () => {
+	const tools: OpenAI.Chat.ChatCompletionTool[] = [
+		{
+			type: "function",
+			function: { name: "test_tool", parameters: { type: "object", properties: {} } },
+		},
+	]
+
+	describe.each([
+		{ modelId: "test-model", streaming: true },
+		{ modelId: "test-model", streaming: false },
+		{ modelId: "o3", streaming: true },
+		{ modelId: "o3", streaming: false },
+	])("$modelId (streaming=$streaming)", ({ modelId, streaming }) => {
+		it.each([true, false, undefined])("preserves parallelToolCalls=%s", async (parallelToolCalls) => {
+			const request = await captureRequest(modelId, streaming, {
+				taskId: "test-task-id",
+				toolProtocol: "native",
+				tools,
+				parallelToolCalls,
+			})
+			expect(request.tools).toHaveLength(1)
+			if (parallelToolCalls === undefined) {
+				expect(request).not.toHaveProperty("parallel_tool_calls")
+			} else {
+				expect(request.parallel_tool_calls).toBe(parallelToolCalls)
+			}
+		})
+
+		it("omits parallel_tool_calls without native tools", async () => {
+			const request = await captureRequest(modelId, streaming, {
+				taskId: "test-task-id",
+				toolProtocol: "native",
+				tools: [],
+				parallelToolCalls: false,
+			})
+			expect(request).not.toHaveProperty("parallel_tool_calls")
+		})
+
+		it("omits parallel_tool_calls for XML protocol", async () => {
+			const request = await captureRequest(modelId, streaming, {
+				taskId: "test-task-id",
+				toolProtocol: "xml",
+				parallelToolCalls: false,
+			})
+			expect(request).not.toHaveProperty("parallel_tool_calls")
+		})
+	})
+
+	async function captureRequest(
+		modelId: string,
+		streaming: boolean,
+		metadata: NonNullable<Parameters<OpenAiHandler["createMessage"]>[2]>,
+	) {
+		const create = vi.fn().mockResolvedValue(
+			streaming
+				? {
+						[Symbol.asyncIterator]: async function* () {
+							yield { choices: [{ delta: { content: "test" } }] }
+						},
+					}
+				: { choices: [{ message: { content: "test" } }] },
+		)
+		const handler = new OpenAiHandler({
+			openAiApiKey: "test-key",
+			openAiBaseUrl: "https://example.com/v1",
+			openAiModelId: modelId,
+			openAiStreamingEnabled: streaming,
+		})
+		;(handler as unknown as { client: OpenAI }).client = {
+			chat: { completions: { create } },
+		} as unknown as OpenAI
+		await handler.createMessage("system", [], metadata).next()
+		expect(create).toHaveBeenCalledTimes(1)
+		return create.mock.calls[0][0]
+	}
 })
 
 describe("OpenAiNativeHandler MCP tool schema handling", () => {

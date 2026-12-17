@@ -682,7 +682,10 @@ describe("OpenAiNativeHandler", () => {
 			)
 		})
 
-		it("should support minimal reasoning effort for GPT-5", async () => {
+		it.each([
+			["gpt-5", "minimal"],
+			["gpt-5.1", "low"],
+		] as const)("normalizes minimal effort for %s", async (apiModelId, expectedEffort) => {
 			// Mock fetch for Responses API
 			const mockFetch = vitest.fn().mockResolvedValue({
 				ok: true,
@@ -705,8 +708,8 @@ describe("OpenAiNativeHandler", () => {
 
 			handler = new OpenAiNativeHandler({
 				...mockOptions,
-				apiModelId: "gpt-5.1",
-				reasoningEffort: "minimal" as any, // GPT-5 supports minimal
+				apiModelId,
+				reasoningEffort: "minimal",
 			})
 
 			const stream = handler.createMessage(systemPrompt, messages)
@@ -715,11 +718,11 @@ describe("OpenAiNativeHandler", () => {
 				chunks.push(chunk)
 			}
 
-			// With minimal reasoning effort, the model should pass it through
+			// GPT-5 accepts minimal; GPT-5.1 requires a supported value.
 			expect(mockFetch).toHaveBeenCalledWith(
 				"https://api.openai.com/v1/responses",
 				expect.objectContaining({
-					body: expect.stringContaining('"effort":"minimal"'),
+					body: expect.stringContaining(`"effort":"${expectedEffort}"`),
 				}),
 			)
 		})
@@ -853,7 +856,7 @@ describe("OpenAiNativeHandler", () => {
 			expect(parsedBody.max_output_tokens).toBeDefined()
 		})
 
-		it("should support both verbosity and reasoning effort together for GPT-5", async () => {
+		it("should support verbosity with normalized reasoning effort for GPT-5.1", async () => {
 			// Mock fetch for Responses API
 			const mockFetch = vitest.fn().mockResolvedValue({
 				ok: true,
@@ -897,7 +900,7 @@ describe("OpenAiNativeHandler", () => {
 			const body3 = (mockFetch.mock.calls[0][1] as any).body as string
 			const parsedBody = JSON.parse(body3)
 			expect(parsedBody.model).toBe("gpt-5.1")
-			expect(parsedBody.reasoning?.effort).toBe("minimal")
+			expect(parsedBody.reasoning?.effort).toBe("low")
 			expect(parsedBody.reasoning?.summary).toBe("auto")
 			expect(parsedBody.text?.verbosity).toBe("high")
 			// GPT-5 models don't include temperature

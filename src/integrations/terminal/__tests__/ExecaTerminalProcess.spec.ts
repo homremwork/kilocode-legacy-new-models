@@ -12,6 +12,7 @@ vitest.mock("execa", () => {
 					yield "test output\n"
 				})(),
 			kill: mockKill,
+			exitCode: 0,
 		})
 	})
 	return { execa, ExecaError: class extends Error {} }
@@ -23,7 +24,7 @@ vitest.mock("ps-list", () => ({
 }))
 // kilocode_change end
 
-import { execa } from "execa"
+import { execa, ExecaError } from "execa"
 import { ExecaTerminalProcess } from "../ExecaTerminalProcess"
 import type { RooTerminal } from "../types"
 
@@ -119,6 +120,95 @@ describe("ExecaTerminalProcess", () => {
 			await terminalProcess.run("echo test")
 			expect(mockTerminal.setActiveStream).toHaveBeenCalledWith(expect.any(Object), mockPid)
 			expect(mockTerminal.setActiveStream).toHaveBeenLastCalledWith(undefined)
+		})
+	})
+
+	describe("exit status reporting", () => {
+		function mockSubprocess(result: Promise<{ exitCode?: number; signal?: string }>) {
+			// Use a real thenable, as Execa subprocesses are both streams and promises.
+			const subprocess = Object.assign(result, {
+				iterable: () =>
+					(async function* () {
+						yield "test output\n"
+					})(),
+				kill: vitest.fn(),
+			})
+			vitest.mocked(execa).mockImplementationOnce((() => () => subprocess) as any)
+			return subprocess
+		}
+
+		it("waits for the subprocess result after output ends", async () => {
+			let resolveExit!: (result: { exitCode: number }) => void
+			mockSubprocess(new Promise((resolve) => (resolveExit = resolve)))
+			const exit = vitest.fn()
+			const completed = vitest.fn()
+			terminalProcess.on("shell_execution_complete", exit)
+			terminalProcess.on("completed", completed)
+
+			const running = terminalProcess.run("test command")
+			await new Promise<void>((resolve) => setImmediate(resolve))
+			expect(exit).not.toHaveBeenCalled()
+			expect(completed).not.toHaveBeenCalled()
+
+			resolveExit({ exitCode: 7 })
+			await running
+			expect(exit).toHaveBeenCalledWith({ exitCode: 7 })
+			expect(completed).toHaveBeenCalledWith("test output\n")
+			expect(mockTerminal.setActiveStream).toHaveBeenLastCalledWith(undefined)
+		})
+
+		it.each([
+			{ exitCode: 7, signal: undefined },
+			{ exitCode: undefined, signal: "SIGTERM" },
+			{ exitCode: undefined, signal: undefined },
+		])("preserves Execa failure details: %j", async ({ exitCode, signal }) => {
+			let rejectExit!: (reason: unknown) => void
+			mockSubprocess(new Promise((_resolve, reject) => (rejectExit = reject)))
+			const exit = vitest.fn()
+			const continued = vitest.fn()
+			terminalProcess.on("shell_execution_complete", exit)
+			terminalProcess.on("continue", continued)
+
+			const running = terminalProcess.run("test command")
+			await new Promise<void>((resolve) => setImmediate(resolve))
+			rejectExit(Object.assign(Object.create(ExecaError.prototype), { message: "Failed", exitCode, signal }))
+			await running
+
+			expect(exit).toHaveBeenCalledWith({ exitCode, signalName: signal })
+			expect(continued).toHaveBeenCalledTimes(1)
+			expect(mockTerminal.setActiveStream).toHaveBeenLastCalledWith(undefined)
+		})
+
+		it("does not report success when the abort kill timeout expires", async () => {
+			vitest.useFakeTimers()
+			try {
+				const subprocess = mockSubprocess(new Promise(() => {}))
+				const exit = vitest.fn()
+				const completed = vitest.fn()
+				const continued = vitest.fn()
+				terminalProcess.on("shell_execution_complete", exit)
+				terminalProcess.on("completed", completed)
+				terminalProcess.on("continue", continued)
+
+				const running = terminalProcess.run("test command")
+				terminalProcess.abort()
+				await vitest.advanceTimersByTimeAsync(5_000)
+				await running
+
+				expect(subprocess.kill).toHaveBeenCalledWith("SIGKILL")
+				expect(exit).toHaveBeenCalledWith({ exitCode: undefined })
+				expect(completed).toHaveBeenCalledTimes(1)
+				expect(continued).toHaveBeenCalledTimes(1)
+				expect(mockTerminal.setActiveStream).toHaveBeenLastCalledWith(undefined)
+			} finally {
+				vitest.useRealTimers()
+			}
+		})
+
+		it("preserves a configured shell path", async () => {
+			terminalProcess = new ExecaTerminalProcess(mockTerminal, "/custom/shell")
+			await terminalProcess.run("test command")
+			expect(execa).toHaveBeenCalledWith(expect.objectContaining({ shell: "/custom/shell" }))
 		})
 	})
 

@@ -18,6 +18,8 @@ import { calculateApiCostOpenAI } from "../../shared/cost"
 import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata } from "../index"
 import { getApiRequestTimeout } from "./utils/timeout-config"
+import { applyOpenAiCustomParams } from "./utils/openai-custom-params"
+import { normalizeOpenAiReasoningEffort } from "./utils/openai-reasoning-effort"
 import { normalizeObjectAdditionalPropertiesFalse } from "./kilocode/openai-strict-schema" // kilocode_change
 import { isMcpTool } from "../../utils/mcp-name"
 
@@ -103,7 +105,7 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 			model: string
 			input: Array<{ role: "user" | "assistant"; content: any[] } | { type: string; content: string }>
 			stream: boolean
-			reasoning?: { summary?: "auto" }
+			reasoning?: { summary?: "auto"; effort?: string }
 			text?: { verbosity: string }
 			temperature?: number
 			max_output_tokens?: number
@@ -121,13 +123,14 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 			parallel_tool_calls?: boolean
 		}
 
+		const reasoning = this.getRequestReasoning(model.info)
 		const body: ResponsesRequestBody = {
 			model: model.id,
 			input: formattedInput,
 			stream: true,
 			store: false,
 			instructions: systemPrompt,
-			...(this.options.enableResponsesReasoningSummary ? { reasoning: { summary: "auto" as const } } : {}),
+			...reasoning,
 			...(model.info.supportsTemperature !== false &&
 				typeof this.options.modelTemperature === "number" && {
 					temperature: this.options.modelTemperature,
@@ -160,7 +163,18 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 			body.text = { verbosity: (verbosity || "medium") as string }
 		}
 
-		return body
+		return applyOpenAiCustomParams(body, this.options.openAiCustomParams)
+	}
+
+	private getRequestReasoning(model: ModelInfo, includeSummary = true) {
+		const effort =
+			this.options.enableReasoningEffort === false
+				? undefined
+				: normalizeOpenAiReasoningEffort(model, this.options.reasoningEffort)
+		const summary = includeSummary && this.options.enableResponsesReasoningSummary
+		return effort || summary
+			? { reasoning: { ...(effort && { effort }), ...(summary && { summary: "auto" as const }) } }
+			: {}
 	}
 
 	private async *executeRequest(requestBody: any): ApiStream {
@@ -515,9 +529,10 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 				],
 				stream: false,
 				store: false,
+				...this.getRequestReasoning(model.info, false),
 			}
 
-			const response = await (this.client as any).responses.create(requestBody, {
+			const response = await (this.client as any).responses.create(applyOpenAiCustomParams(requestBody, this.options.openAiCustomParams), {
 				signal: this.abortController.signal,
 			})
 
