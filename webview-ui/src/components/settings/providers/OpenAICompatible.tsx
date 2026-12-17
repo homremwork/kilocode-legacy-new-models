@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from "react"
 import { useEvent } from "react-use"
 import { Checkbox } from "vscrui"
-import { VSCodeButton, VSCodeTextField, VSCodeTextArea } from "@vscode/webview-ui-toolkit/react"
+import { VSCodeButton, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 
 import {
 	type ProviderSettings,
@@ -664,13 +664,20 @@ function OpenAiCustomParamsEditor({
 
 	return (
 		<div className="mb-4">
-			<VSCodeTextArea
-				value={current.text}
-				rows={4}
-				className="w-full font-mono"
-				onInput={(event: Event) => handleInput((event.target as HTMLTextAreaElement).value)}>
-				<label className="block font-medium mb-1">{t("settings:providers.customParams")}</label>
-			</VSCodeTextArea>
+			<label className="block font-medium mb-1">
+				{t("settings:providers.customParams")}
+				<textarea
+					value={current.text}
+					rows={4}
+					className="w-full font-mono font-normal p-2 border rounded resize-y"
+					style={{
+						background: "var(--vscode-input-background)",
+						color: "var(--vscode-input-foreground)",
+						borderColor: "var(--vscode-input-border, transparent)",
+					}}
+					onChange={(event) => handleInput(event.target.value)}
+				/>
+			</label>
 			<div className="text-sm text-vscode-descriptionForeground mt-1">
 				{t("settings:providers.customParamsDescription")}
 			</div>
