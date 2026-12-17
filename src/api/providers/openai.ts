@@ -164,8 +164,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				...(metadata?.tools && { tools: this.convertToolsForOpenAI(metadata.tools) }),
 				...(metadata?.tool_choice && { tool_choice: metadata.tool_choice }),
 				...(metadata?.toolProtocol === "native" &&
-					metadata.parallelToolCalls === true && {
-						parallel_tool_calls: true,
+					metadata.tools?.length &&
+					metadata.parallelToolCalls !== undefined && {
+						parallel_tool_calls: metadata.parallelToolCalls,
 					}),
 			}
 
@@ -242,8 +243,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				...(metadata?.tools && { tools: this.convertToolsForOpenAI(metadata.tools) }),
 				...(metadata?.tool_choice && { tool_choice: metadata.tool_choice }),
 				...(metadata?.toolProtocol === "native" &&
-					metadata.parallelToolCalls === true && {
-						parallel_tool_calls: true,
+					metadata.tools?.length &&
+					metadata.parallelToolCalls !== undefined && {
+						parallel_tool_calls: metadata.parallelToolCalls,
 					}),
 			}
 
@@ -380,8 +382,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				...(metadata?.tools && { tools: this.convertToolsForOpenAI(metadata.tools) }),
 				...(metadata?.tool_choice && { tool_choice: metadata.tool_choice }),
 				...(metadata?.toolProtocol === "native" &&
-					metadata.parallelToolCalls === true && {
-						parallel_tool_calls: true,
+					metadata.tools?.length &&
+					metadata.parallelToolCalls !== undefined && {
+						parallel_tool_calls: metadata.parallelToolCalls,
 					}),
 			}
 
@@ -416,8 +419,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				...(metadata?.tools && { tools: this.convertToolsForOpenAI(metadata.tools) }),
 				...(metadata?.tool_choice && { tool_choice: metadata.tool_choice }),
 				...(metadata?.toolProtocol === "native" &&
-					metadata.parallelToolCalls === true && {
-						parallel_tool_calls: true,
+					metadata.tools?.length &&
+					metadata.parallelToolCalls !== undefined && {
+						parallel_tool_calls: metadata.parallelToolCalls,
 					}),
 			}
 
