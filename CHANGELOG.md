@@ -1,5 +1,17 @@
 ## 5.17.1
 
+## 5.20.0
+
+### Minor Changes
+
+- [`cba326d`](https://github.com/Kilo-Org/kilocode-legacy/commit/cba326d67a9465be0ae8dcbb03056c45520d9726) Thanks [@homremwork](https://github.com/homremwork)! - Migrate the JetBrains plugin to IntelliJ IDEA 2026.2 (platform 262), Java 25 and the modern JCEF resource API. Drop support for 2025.3 and earlier IDEs, and verify production plugin archives and native payloads in CI.
+
+    Improve JetBrains IPC, extension-host shutdown, WebView message ordering and batching, native-library initialization, and asynchronous editor opening. Reject interrupted native tool calls without execution, preserve images in OpenAI-compatible tool results, limit automatic HTTP 400 retries, and avoid expensive file reads and ignored-directory traversal when listing files.
+
+### Patch Changes
+
+- [`bcde6f8`](https://github.com/Kilo-Org/kilocode-legacy/commit/bcde6f8cb8cb457d697d93b74c73675d31dc6ba1) Thanks [@homremwork](https://github.com/homremwork)! - Keep startup-interrupted tasks resumable with their original prompt, use provider-aware model overrides in the shared runtime, and preserve each task's selected condensing profile and custom prompt across resume without persisting provider credentials.
+
 ## 5.19.7
 
 ### Patch Changes
