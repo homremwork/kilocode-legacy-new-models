@@ -1118,6 +1118,76 @@ describe("Cline", () => {
 				expect(backoffSpy).not.toHaveBeenCalled()
 			})
 
+			it.each([400, "400"])("bounds automatic HTTP %s retries and offers the manual retry question", async (status) => {
+				const config = { ...mockApiConfig, apiProvider: "openai" as const, openAiModelId: "test-model" }
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: config,
+					task: "test task",
+					startTask: false,
+					context: mockExtensionContext,
+				})
+				mockProvider.getState = vi.fn().mockResolvedValue({
+					apiConfiguration: config,
+					autoApprovalEnabled: true,
+					requestDelaySeconds: 1,
+					mode: "code",
+				})
+				const createMessage = vi.spyOn(task.api, "createMessage").mockImplementation(async function* () {
+					yield* []
+					throw Object.assign(new Error("Invalid request"), { status })
+				})
+				const backoff = vi.spyOn(task as any, "backoffAndAnnounce").mockResolvedValue(undefined)
+				const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+				try {
+					await expect(task.attemptApiRequest(0, { skipProviderRateLimit: true }).next()).rejects.toThrow(
+						"automatic retries stopped",
+					)
+					expect(createMessage).toHaveBeenCalledTimes(3)
+					expect(backoff).toHaveBeenCalledTimes(2)
+					expect(ask).toHaveBeenCalledTimes(1)
+					expect(ask).toHaveBeenCalledWith("api_req_failed", "Invalid request")
+				} finally {
+					await task.abortTask(true)
+				}
+			})
+
+			it("preserves a fresh manual retry budget after repeated HTTP 400 responses", async () => {
+				const config = { ...mockApiConfig, apiProvider: "openai" as const, openAiModelId: "test-model" }
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: config,
+					task: "test task",
+					startTask: false,
+					context: mockExtensionContext,
+				})
+				mockProvider.getState = vi.fn().mockResolvedValue({
+					apiConfiguration: config,
+					autoApprovalEnabled: true,
+					requestDelaySeconds: 1,
+					mode: "code",
+				})
+				let calls = 0
+				const createMessage = vi.spyOn(task.api, "createMessage").mockImplementation(async function* () {
+					calls++
+					if (calls <= 5) throw new Error("Wrapped provider failure", { cause: { status: 400 } })
+					yield { type: "text", text: "recovered" } as ApiStreamChunk
+				})
+				const backoff = vi.spyOn(task as any, "backoffAndAnnounce").mockResolvedValue(undefined)
+				const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" })
+				vi.spyOn(task, "say").mockResolvedValue(undefined)
+				const iterator = task.attemptApiRequest(0, { skipProviderRateLimit: true })
+				try {
+					expect((await iterator.next()).value).toEqual({ type: "text", text: "recovered" })
+					expect(createMessage).toHaveBeenCalledTimes(6)
+					expect(backoff).toHaveBeenCalledTimes(4)
+					expect(ask).toHaveBeenCalledTimes(1)
+				} finally {
+					await iterator.return(undefined)
+					await task.abortTask(true)
+				}
+			})
+
 			it("should apply Chutes terminated retry cap at the configured threshold", async () => {
 				const chutesConfig = {
 					...mockApiConfig,

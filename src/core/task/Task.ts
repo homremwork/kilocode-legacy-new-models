@@ -170,6 +170,10 @@ const FORCED_CONTEXT_REDUCTION_PERCENT = 75 // Keep 75% of context (remove 25%) 
 const MAX_CONTEXT_WINDOW_RETRIES = 3 // Maximum retries for context window errors
 // kilocode_change start
 const MAX_CHUTES_TERMINATED_RETRY_ATTEMPTS = 2 // Allow up to 2 retries (3 total attempts) before failing fast
+const MAX_BAD_REQUEST_RETRY_ATTEMPTS = 2 // Initial request plus two automatic retries.
+
+// A manual decision after an HTTP 400 must not fall through to the outer replay loop.
+class DeclinedBadRequestRetry extends Error {}
 // kilocode_change end
 
 export interface TaskOptions extends CreateTaskOptions {
@@ -3256,10 +3260,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 											presentAssistantMessage(this)
 										} else if (toolUseIndex !== undefined) {
 											// finalizeStreamingToolCall returned null (malformed JSON or missing args)
-											// We still need to mark the tool as non-partial so it gets executed
-											// The tool's validation will catch any missing required parameters
+											// Mark the preview as interrupted so it is reported, not executed.
+											// Never rely on required-parameter validation for malformed JSON.
 											const existingToolUse = this.assistantMessageContent[toolUseIndex]
 											if (existingToolUse && existingToolUse.type === "tool_use") {
+												existingToolUse.nativeArgumentsIncomplete = true
 												existingToolUse.partial = false
 												// Ensure it has the ID for native protocol
 												;(existingToolUse as any).id = event.id
@@ -3271,7 +3276,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 											// Mark that we have new content to process
 											this.userMessageContentReady = false
 
-											// Present the tool call - validation will handle missing params
+											// Present the interrupted tool call without executing it
 											presentAssistantMessage(this)
 										}
 									}
@@ -3415,10 +3420,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								presentAssistantMessage(this)
 							} else if (toolUseIndex !== undefined) {
 								// finalizeStreamingToolCall returned null (malformed JSON or missing args)
-								// We still need to mark the tool as non-partial so it gets executed
-								// The tool's validation will catch any missing required parameters
+								// Mark the preview as interrupted so it is reported, not executed.
+								// Never rely on required-parameter validation for malformed JSON.
 								const existingToolUse = this.assistantMessageContent[toolUseIndex]
 								if (existingToolUse && existingToolUse.type === "tool_use") {
+									existingToolUse.nativeArgumentsIncomplete = true
 									existingToolUse.partial = false
 									// Ensure it has the ID for native protocol
 									;(existingToolUse as any).id = event.id
@@ -3430,7 +3436,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								// Mark that we have new content to process
 								this.userMessageContentReady = false
 
-								// Present the tool call - validation will handle missing params
+								// Present the interrupted tool call without executing it
 								presentAssistantMessage(this)
 							}
 						}
@@ -3653,6 +3659,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						// Bound retries for repeated Chutes "terminated" stream failures
 						// to prevent indefinite thinking/retry loops.
 						const retryAttempt = currentItem.retryAttempt ?? 0
+						// Never replay a manually declined request or a 400 response after a
+						// partial tool turn. Bound other streamed HTTP 400 retries too.
+						if (
+							error instanceof DeclinedBadRequestRetry ||
+							(this.isBadRequestError(error) &&
+								(retryAttempt >= MAX_BAD_REQUEST_RETRY_ATTEMPTS ||
+									this.assistantMessageContent.length > 0))
+						) {
+							throw error
+						}
 						if (this.hasExceededChutesTerminatedRetryLimit(error, retryAttempt)) {
 							console.error(
 								`[Task#${this.taskId}.${this.instanceId}] Chutes stream terminated repeatedly. Stopping retries after attempt ${retryAttempt}.`,
@@ -3726,7 +3742,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// to be completed or the user to reject a block in order to proceed
 				// and eventually set userMessageContentReady to true.)
 				const partialBlocks = this.assistantMessageContent.filter((block) => block.partial)
-				partialBlocks.forEach((block) => (block.partial = false))
+				partialBlocks.forEach((block) => {
+					if (!shouldUseXmlParser && block.type === "tool_use" && block.id) {
+						block.nativeArgumentsIncomplete = true
+					}
+					block.partial = false
+				})
 
 				// Can't just do this b/c a tool could be in the middle of executing.
 				// this.assistantMessageContent.forEach((e) => (e.partial = false))
@@ -4442,6 +4463,21 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return /\bterminated\b/i.test(message || "")
 	}
 
+	private isBadRequestError(error: unknown): boolean {
+		const seen = new Set<unknown>()
+		try {
+			while (error && typeof error === "object" && !seen.has(error) && seen.size < 8) {
+				seen.add(error)
+				const details = error as { status?: unknown; cause?: unknown }
+				if (details.status === 400 || details.status === "400") return true
+				error = details.cause
+			}
+		} catch {
+			// Provider errors can contain throwing property accessors.
+		}
+		return false
+	}
+
 	private hasExceededChutesTerminatedRetryLimit(error: unknown, retryAttempt: number): boolean {
 		return this.isChutesTerminatedError(error) && retryAttempt >= MAX_CHUTES_TERMINATED_RETRY_ATTEMPTS
 	}
@@ -4879,7 +4915,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 			// kilocode_change end
 			// note that this api_req_failed ask is unique in that we only present this option if the api hasn't streamed any content yet (ie it fails on the first chunk due), as it would allow them to hit a retry button. However if the api failed mid-stream, it could be in any arbitrary state where some tools may have executed, so that error is handled differently and requires cancelling the task entirely.
-			if (autoApprovalEnabled) {
+			const isBadRequest = this.isBadRequestError(error)
+			if (this.abort || this.abandoned || abortSignal.aborted) {
+				throw error
+			}
+			if (autoApprovalEnabled && (!isBadRequest || retryAttempt < MAX_BAD_REQUEST_RETRY_ATTEMPTS)) {
 				// Apply shared exponential backoff and countdown UX
 				await this.backoffAndAnnounce(retryAttempt, error)
 
@@ -4906,6 +4946,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				if (response !== "yesButtonClicked") {
 					// This will never happen since if noButtonClicked, we will
 					// clear current task, aborting this instance.
+					if (isBadRequest) {
+						throw new DeclinedBadRequestRetry("API request failed; automatic retries stopped", { cause: error })
+					}
 					throw new Error("API request failed")
 				}
 
