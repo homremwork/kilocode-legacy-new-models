@@ -1,7 +1,7 @@
 import NodeCache from "node-cache"
 import getFolderSize from "get-folder-size"
 
-import type { ClineMessage, HistoryItem, ToolProtocol } from "@roo-code/types"
+import type { ClineMessage, HistoryItem, SessionCondensingSettings, ToolProtocol } from "@roo-code/types"
 
 import { combineApiRequests } from "../../shared/combineApiRequests"
 import { combineCommandSequences } from "../../shared/combineCommandSequences"
@@ -23,6 +23,7 @@ export type TaskMetadataOptions = {
 	mode?: string
 	/** Provider profile name for the task (sticky profile feature) */
 	apiConfigName?: string
+	sessionCondensingSettings?: SessionCondensingSettings // kilocode_change
 	/** Initial status for the task (e.g., "active" for child tasks) */
 	initialStatus?: "active" | "delegated" | "completed"
 	/**
@@ -49,6 +50,7 @@ export async function taskMetadata({
 	workspace,
 	mode,
 	apiConfigName,
+	sessionCondensingSettings, // kilocode_change
 	initialStatus,
 	toolProtocol,
 	cumulativeTotalCost, // kilocode_change
@@ -128,6 +130,7 @@ export async function taskMetadata({
 		mode,
 		...(toolProtocol && { toolProtocol }),
 		...(typeof apiConfigName === "string" && apiConfigName.length > 0 ? { apiConfigName } : {}),
+		...(sessionCondensingSettings !== undefined && { sessionCondensingSettings }), // kilocode_change
 		...(initialStatus && { status: initialStatus }),
 	}
 

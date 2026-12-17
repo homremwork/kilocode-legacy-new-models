@@ -23,7 +23,8 @@ import type {
 	ErrorStreamEvent,
 	CompleteStreamEvent,
 } from "./CliOutputParser"
-import type { ClineMessage, ModeConfig, ProviderSettings } from "@roo-code/types"
+import { type ClineMessage, type ModeConfig, type ProviderSettings, withModelId } from "@roo-code/types"
+import { buildApiHandler } from "../../../api" // kilocode_change
 import { Package } from "../../../shared/package"
 
 /**
@@ -235,22 +236,31 @@ export class RuntimeProcessHandler {
 
 		this.callbacks.onLog(`[buildAgentConfig] mode=${modeToUse}`)
 
+		// kilocode_change: apply model overrides using the field the actual provider handler reads.
+		let providerSettings: ProviderSettings = structuredClone(options?.apiConfiguration ?? {})
+		if (options?.model) {
+			const override = withModelId(providerSettings, options.model)
+			if (!override.ok) throw new Error(override.error)
+			providerSettings = override.settings
+			const resolved = buildApiHandler(providerSettings).getModel().id
+			// Native OpenAI intentionally normalizes registered o3-mini reasoning-effort aliases.
+			const isNativeAlias =
+				providerSettings.apiProvider === "openai-native" &&
+				options.model.startsWith("o3-mini-") &&
+				resolved === "o3-mini"
+			if (resolved !== options.model && !isNativeAlias) {
+				throw new Error(`Requested model '${options.model}' resolves to '${resolved}' for this provider`)
+			}
+		}
 		const config: Record<string, unknown> = {
 			workspace,
-			providerSettings: options?.apiConfiguration || {},
+			providerSettings,
 			mode: modeToUse, // Use provided mode or default to "code"
 			customModes: options?.customModes, // Pass custom modes to agent process
 			autoApprove: options?.autoApprove ?? true, // Default to auto-approve for agent manager
 			sessionId: options?.sessionId,
 		}
 
-		// Add model override if specified
-		if (options?.model) {
-			// Model is typically set via providerSettings
-			if (config.providerSettings && typeof config.providerSettings === "object") {
-				;(config.providerSettings as Record<string, unknown>).kilocodeModel = options.model
-			}
-		}
 
 		// Add VS Code app root for finding bundled binaries (ripgrep, etc.)
 		if (this.vscodeAppRoot) {
@@ -319,6 +329,18 @@ export class RuntimeProcessHandler {
 			| undefined,
 		onEvent: (sessionId: string, event: StreamEvent) => void,
 	): void {
+		// kilocode_change: validate before registering a pending or resuming session.
+		let agentConfig: Record<string, unknown>
+		try {
+			agentConfig = this.buildAgentConfig(workspace, prompt, options)
+		} catch (error) {
+			this.callbacks.onStartSessionFailed({
+				type: "spawn_error",
+				message: error instanceof Error ? error.message : "Unable to apply agent model override",
+			})
+			return
+		}
+
 		const isResume = !!options?.sessionId
 
 		if (isResume) {
@@ -353,9 +375,6 @@ export class RuntimeProcessHandler {
 			})
 			this.callbacks.onPendingSessionChanged(pendingSession)
 		}
-
-		// Build agent configuration
-		const agentConfig = this.buildAgentConfig(workspace, prompt, options)
 
 		// Get process entry point path
 		const entryPath = this.getProcessEntryPath()

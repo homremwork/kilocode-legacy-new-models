@@ -104,6 +104,7 @@ import { webviewMessageHandler } from "./webviewMessageHandler"
 import type { ClineMessage, TodoItem } from "@roo-code/types"
 import { readApiMessages, saveApiMessages, saveTaskMessages } from "../task-persistence"
 import { readTaskMessages } from "../task-persistence/taskMessages"
+import { recoverInterruptedTaskApiHistory } from "../task-persistence/interruptedTaskRecovery" // kilocode_change
 import { getNonce } from "./getNonce"
 import { getUri } from "./getUri"
 import { REQUESTY_BASE_URL } from "../../shared/utils/requesty"
@@ -1062,6 +1063,8 @@ export class ClineProvider
 			experiments,
 			cloudUserInfo,
 			taskSyncEnabled,
+			condensingApiConfigId,
+			customCondensingPrompt,
 		} = await this.getState()
 
 		const task = new Task({
@@ -1074,6 +1077,10 @@ export class ClineProvider
 			fuzzyMatchThreshold,
 			consecutiveMistakeLimit: apiConfiguration.consecutiveMistakeLimit,
 			historyItem,
+			sessionCondensingSettings: historyItem.sessionCondensingSettings ?? {
+				condensingApiConfigId,
+				customCondensingPrompt,
+			}, // kilocode_change
 			experiments,
 			rootTask: historyItem.rootTask,
 			parentTask: historyItem.parentTask,
@@ -1924,6 +1931,33 @@ export class ClineProvider
 					apiConversationHistory,
 				}
 			} else {
+				// kilocode_change start: recover only a startup interruption, never silently discard a mature history.
+				if (
+					historyItem.status !== "completed" &&
+					historyItem.status !== "delegated" &&
+					historyItem.tokensIn === 0 &&
+					historyItem.tokensOut === 0 &&
+					!historyItem.totalCost &&
+					(await fileExistsAtPath(uiMessagesFilePath)) &&
+					!(await fileExistsAtPath(path.join(taskDirPath, "claude_messages.json")))
+				) {
+					const uiMessages = await readTaskMessages({ taskId: id, globalStoragePath })
+					const apiConversationHistory = await recoverInterruptedTaskApiHistory(
+						apiConversationHistoryFilePath,
+						uiMessages,
+					)
+					if (apiConversationHistory !== undefined) {
+						this.log(`[getTaskWithId] Recovered startup API history for task ${id}`)
+						return {
+							historyItem,
+							taskDirPath,
+							apiConversationHistoryFilePath,
+							uiMessagesFilePath,
+							apiConversationHistory,
+						}
+					}
+				}
+				// kilocode_change end
 				if (kilo_withMessage) {
 					vscode.window.showErrorMessage(
 						`Task file not found for task ID: ${id} (file ${apiConversationHistoryFilePath})`,
@@ -3234,6 +3268,8 @@ export class ClineProvider
 			experiments,
 			cloudUserInfo,
 			remoteControlEnabled,
+			condensingApiConfigId,
+			customCondensingPrompt,
 		} = await this.getState()
 
 		// Single-open-task invariant: always enforce for user-initiated top-level tasks
@@ -3260,6 +3296,7 @@ export class ClineProvider
 			consecutiveMistakeLimit: apiConfiguration.consecutiveMistakeLimit,
 			task: text,
 			images,
+			sessionCondensingSettings: { condensingApiConfigId, customCondensingPrompt }, // kilocode_change
 			experiments,
 			rootTask: this.clineStack.length > 0 ? this.clineStack[0] : undefined,
 			parentTask,

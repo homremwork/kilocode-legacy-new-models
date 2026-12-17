@@ -803,10 +803,43 @@ export const modelIdKeys = [
 
 export type ModelIdKey = (typeof modelIdKeys)[number]
 
-export const getModelId = (settings: ProviderSettings): string | undefined => {
-	const modelIdKey = modelIdKeys.find((key) => settings[key])
-	return modelIdKey ? settings[modelIdKey] : undefined
+// kilocode_change start: resolve the model field used by the active handler, not a stale field from another provider.
+export const getModelIdKey = (provider: ProviderSettings["apiProvider"]): ModelIdKey | undefined => {
+	if (!provider || isInternalProvider(provider)) return undefined
+	if (isCustomProvider(provider)) return "openAiModelId"
+	if (isFauxProvider(provider)) return "apiModelId"
+	return isTypicalProvider(provider) ? modelIdKeysByProvider[provider] : undefined
 }
+
+export const getModelId = (settings: ProviderSettings): string | undefined => {
+	const key = getModelIdKey(settings.apiProvider)
+	if (key) return settings[key] || undefined
+	if (settings.apiProvider && isInternalProvider(settings.apiProvider)) return undefined
+	// Legacy settings without a provider still need the old lookup.
+	const legacyKey = modelIdKeys.find((key) => settings[key])
+	return legacyKey ? settings[legacyKey] : undefined
+}
+
+export type ModelIdOverrideResult =
+	| { ok: true; settings: ProviderSettings; modelIdKey: ModelIdKey }
+	| { ok: false; error: string }
+
+/** Apply a scalar override to an independent settings snapshot. */
+export const withModelId = (settings: ProviderSettings, modelId: string): ModelIdOverrideResult => {
+	const key = getModelIdKey(settings.apiProvider)
+	if (!key) return { ok: false, error: "Provider does not support a scalar model override" }
+	if (!modelId.trim()) return { ok: false, error: "Model ID must not be empty" }
+	const overridden = structuredClone(settings)
+	for (const otherKey of modelIdKeys) {
+		// The draft model is a separate LM Studio speculative-decoding setting.
+		if (otherKey !== key && !(settings.apiProvider === "lmstudio" && otherKey === "lmStudioDraftModelId")) {
+			delete overridden[otherKey]
+		}
+	}
+	overridden[key] = modelId
+	return { ok: true, settings: overridden, modelIdKey: key }
+}
+// kilocode_change end
 
 /**
  * TypicalProvider
@@ -827,7 +860,7 @@ export const modelIdKeysByProvider: Record<TypicalProvider, ModelIdKey> = {
 	bedrock: "apiModelId",
 	vertex: "apiModelId",
 	"openai-codex": "apiModelId",
-	"openai-native": "openAiModelId",
+	"openai-native": "apiModelId", // kilocode_change: OpenAiNativeHandler reads apiModelId
 	ollama: "ollamaModelId",
 	lmstudio: "lmStudioModelId",
 	gemini: "apiModelId",
