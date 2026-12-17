@@ -1,5 +1,9 @@
 {
 	"errors": {
+		"extensionHostDisconnected": {
+			"title": "Utracono połączenie z Kilo Code",
+			"message": "Nie udało się niezawodnie dostarczyć polecenia. Otwórz ponownie ten projekt, aby się połączyć, a przed powtórzeniem jakiejkolwiek czynności sprawdź stan zadania."
+		},
 		"nodejsMissing": {
 			"title": "Brak środowiska Node.js",
 			"message": "Nie wykryto środowiska Node.js, zainstaluj Node.js i spróbuj ponownie. Zalecana wersja: {{minVersion}} lub wyższa."

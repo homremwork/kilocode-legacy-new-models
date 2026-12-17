@@ -259,6 +259,7 @@
 		}
 	},
 	"interruption": {
+		"incompleteToolCall": "أوقف المزوّد {{toolName}} قبل استلام جميع بيانات الأمر. لم تُشغَّل الأداة ولم يُعدَّل أي ملف. سيواصل Kilo Code العمل باستخدام عملية أصغر.",
 		"responseInterruptedByUser": "تم مقاطعة الاستجابة من قبل المستخدم",
 		"responseInterruptedByApiError": "تم مقاطعة الاستجابة بسبب خطأ في واجهة برمجة التطبيقات",
 		"streamTerminatedByProvider": "المزود أنهى الطلب"

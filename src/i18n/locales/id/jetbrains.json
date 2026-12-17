@@ -1,5 +1,9 @@
 {
 	"errors": {
+		"extensionHostDisconnected": {
+			"title": "Koneksi Kilo Code terputus",
+			"message": "Perintah tidak dapat dikirim secara andal. Buka kembali proyek ini untuk menyambungkan ulang, lalu periksa status tugas sebelum mengulangi tindakan apa pun."
+		},
 		"nodejsMissing": {
 			"title": "Lingkungan Node.js tidak ada",
 			"message": "Lingkungan Node.js tidak terdeteksi, harap instal Node.js dan coba lagi. Versi yang disarankan: {{minVersion}} atau lebih tinggi."

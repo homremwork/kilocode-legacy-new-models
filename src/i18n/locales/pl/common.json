@@ -202,6 +202,7 @@
 		"no_messages": "Zadanie #{{taskNumber}} (Brak wiadomości)"
 	},
 	"interruption": {
+		"incompleteToolCall": "Dostawca przerwał {{toolName}}, zanim odebrano wszystkie dane polecenia. Narzędzie nie zostało uruchomione i żaden plik nie został zmieniony. Kilo Code będzie kontynuować z mniejszą operacją.",
 		"responseInterruptedByUser": "Odpowiedź przerwana przez użytkownika",
 		"responseInterruptedByApiError": "Odpowiedź przerwana przez błąd API",
 		"streamTerminatedByProvider": "Dostawca zakończył żądanie"

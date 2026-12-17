@@ -1,5 +1,9 @@
 {
 	"errors": {
+		"extensionHostDisconnected": {
+			"title": "Verbindung zu Kilo Code verloren",
+			"message": "Der Befehl konnte nicht zuverlässig zugestellt werden. Öffnen Sie das Projekt erneut, um die Verbindung wiederherzustellen, und prüfen Sie vor dem Wiederholen einer Aktion den Aufgabenstatus."
+		},
 		"nodejsMissing": {
 			"title": "Node.js-Umgebung fehlt",
 			"message": "Node.js-Umgebung wurde nicht erkannt, bitte installiere Node.js und versuche es erneut. Empfohlene Version: {{minVersion}} oder höher."

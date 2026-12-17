@@ -202,6 +202,7 @@
 		"no_messages": "Tugas #{{taskNumber}} (Tidak ada pesan)"
 	},
 	"interruption": {
+		"incompleteToolCall": "Penyedia menghentikan {{toolName}} sebelum semua data perintah diterima. Alat tidak dijalankan dan tidak ada berkas yang diubah. Kilo Code akan melanjutkan dengan operasi yang lebih kecil.",
 		"responseInterruptedByUser": "Respons diinterupsi oleh pengguna",
 		"responseInterruptedByApiError": "Respons diinterupsi oleh error API",
 		"streamTerminatedByProvider": "Penyedia mengakhiri permintaan"

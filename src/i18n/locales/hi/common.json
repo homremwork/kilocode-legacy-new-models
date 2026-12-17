@@ -202,6 +202,7 @@
 		"no_messages": "टास्क #{{taskNumber}} (कोई संदेश नहीं)"
 	},
 	"interruption": {
+		"incompleteToolCall": "प्रदाता ने सभी कमांड डेटा प्राप्त होने से पहले {{toolName}} को बाधित कर दिया। टूल नहीं चलाया गया और कोई फ़ाइल नहीं बदली गई। Kilo Code छोटे ऑपरेशन के साथ आगे बढ़ेगा।",
 		"responseInterruptedByUser": "उपयोगकर्ता द्वारा प्रतिक्रिया बाधित",
 		"responseInterruptedByApiError": "API त्रुटि द्वारा प्रतिक्रिया बाधित",
 		"streamTerminatedByProvider": "प्रदाता ने अनुरोध समाप्त किया"

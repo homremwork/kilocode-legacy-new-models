@@ -1,5 +1,9 @@
 {
 	"errors": {
+		"extensionHostDisconnected": {
+			"title": "Connessione a Kilo Code persa",
+			"message": "Non è stato possibile recapitare il comando in modo affidabile. Riapri questo progetto per riconnetterti, quindi controlla lo stato dell'attività prima di ripetere qualsiasi azione."
+		},
 		"nodejsMissing": {
 			"title": "Ambiente Node.js mancante",
 			"message": "Ambiente Node.js non rilevato, si prega di installare Node.js e riprovare. Versione consigliata: {{minVersion}} o superiore."

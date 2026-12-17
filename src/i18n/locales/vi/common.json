@@ -202,6 +202,7 @@
 		"no_messages": "Nhiệm vụ #{{taskNumber}} (Không có tin nhắn)"
 	},
 	"interruption": {
+		"incompleteToolCall": "Nhà cung cấp đã ngắt {{toolName}} trước khi nhận đủ dữ liệu lệnh. Công cụ chưa được chạy và không có tệp nào bị thay đổi. Kilo Code sẽ tiếp tục với một thao tác nhỏ hơn.",
 		"responseInterruptedByUser": "Phản hồi bị gián đoạn bởi người dùng",
 		"responseInterruptedByApiError": "Phản hồi bị gián đoạn bởi lỗi API",
 		"streamTerminatedByProvider": "Nhà cung cấp đã kết thúc yêu cầu"

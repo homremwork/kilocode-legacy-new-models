@@ -1,5 +1,9 @@
 {
 	"errors": {
+		"extensionHostDisconnected": {
+			"title": "Mất kết nối với Kilo Code",
+			"message": "Không thể chuyển lệnh một cách đáng tin cậy. Hãy mở lại dự án này để kết nối lại, rồi kiểm tra trạng thái tác vụ trước khi lặp lại bất kỳ thao tác nào."
+		},
 		"nodejsMissing": {
 			"title": "Thiếu môi trường Node.js",
 			"message": "Không phát hiện môi trường Node.js, vui lòng cài đặt Node.js và thử lại. Phiên bản được đề xuất: {{minVersion}} trở lên."

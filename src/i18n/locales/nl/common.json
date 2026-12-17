@@ -202,6 +202,7 @@
 		"no_messages": "Taak #{{taskNumber}} (Geen berichten)"
 	},
 	"interruption": {
+		"incompleteToolCall": "De provider heeft {{toolName}} onderbroken voordat alle opdrachtgegevens waren ontvangen. De tool is niet uitgevoerd en er is geen bestand gewijzigd. Kilo Code gaat verder met een kleinere bewerking.",
 		"responseInterruptedByUser": "Reactie onderbroken door gebruiker",
 		"responseInterruptedByApiError": "Reactie onderbroken door API-fout",
 		"streamTerminatedByProvider": "Provider heeft het verzoek beëindigd"

@@ -259,6 +259,7 @@
 		}
 	},
 	"interruption": {
+		"incompleteToolCall": "ผู้ให้บริการขัดจังหวะ {{toolName}} ก่อนที่จะได้รับข้อมูลคำสั่งทั้งหมด เครื่องมือไม่ได้ทำงานและไม่มีไฟล์ใดถูกแก้ไข Kilo Code จะดำเนินการต่อด้วยการทำงานที่เล็กลง",
 		"responseInterruptedByUser": "การตอบสนองถูกหยุดโดยผู้ใช้",
 		"responseInterruptedByApiError": "การตอบสนองถูกหยุดโดยข้อผิดพลาดของ API",
 		"streamTerminatedByProvider": "ผู้ให้บริการยุติคำขอ"

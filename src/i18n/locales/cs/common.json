@@ -259,6 +259,7 @@
 		}
 	},
 	"interruption": {
+		"incompleteToolCall": "Poskytovatel přerušil {{toolName}} před přijetím všech dat příkazu. Nástroj nebyl spuštěn a žádný soubor nebyl změněn. Kilo Code bude pokračovat menší operací.",
 		"responseInterruptedByUser": "Odpověď přerušena uživatelem",
 		"responseInterruptedByApiError": "Odpověď přerušena chybou API",
 		"streamTerminatedByProvider": "Poskytovatel ukončil požadavek"

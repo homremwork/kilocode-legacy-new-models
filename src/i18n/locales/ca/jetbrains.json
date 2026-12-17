@@ -1,5 +1,9 @@
 {
 	"errors": {
+		"extensionHostDisconnected": {
+			"title": "S'ha perdut la connexió amb Kilo Code",
+			"message": "No s'ha pogut lliurar l'ordre de manera fiable. Torna a obrir el projecte per reconnectar-te i comprova l'estat de la tasca abans de repetir cap acció."
+		},
 		"nodejsMissing": {
 			"title": "Entorn Node.js absent",
 			"message": "No s'ha detectat l'entorn Node.js, si us plau instal·la Node.js i torna-ho a intentar. Versió recomanada: {{minVersion}} o superior."

@@ -206,6 +206,7 @@
 		"no_messages": "Tasca #{{taskNumber}} (Sense missatges)"
 	},
 	"interruption": {
+		"incompleteToolCall": "El proveïdor ha interromput {{toolName}} abans de rebre totes les dades de l'ordre. L'eina no s'ha executat i no s'ha modificat cap fitxer. Kilo Code continuarà amb una operació més petita.",
 		"responseInterruptedByUser": "Resposta interrompuda per l'usuari",
 		"responseInterruptedByApiError": "Resposta interrompuda per error d'API",
 		"streamTerminatedByProvider": "El proveïdor ha finalitzat la sol·licitud"
