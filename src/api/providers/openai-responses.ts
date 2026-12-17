@@ -166,12 +166,14 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 		return applyOpenAiCustomParams(body, this.options.openAiCustomParams)
 	}
 
-	private getRequestReasoning(model: ModelInfo) {
-		const effort = this.options.enableReasoningEffort === false
-			? undefined
-			: normalizeOpenAiReasoningEffort(model, this.options.reasoningEffort)
-		return effort || this.options.enableResponsesReasoningSummary
-			? { reasoning: { ...(effort && { effort }), ...(this.options.enableResponsesReasoningSummary && { summary: "auto" as const }) } }
+	private getRequestReasoning(model: ModelInfo, includeSummary = true) {
+		const effort =
+			this.options.enableReasoningEffort === false
+				? undefined
+				: normalizeOpenAiReasoningEffort(model, this.options.reasoningEffort)
+		const summary = includeSummary && this.options.enableResponsesReasoningSummary
+		return effort || summary
+			? { reasoning: { ...(effort && { effort }), ...(summary && { summary: "auto" as const }) } }
 			: {}
 	}
 
@@ -527,7 +529,7 @@ export class OpenAiCompatibleResponsesHandler extends BaseProvider implements Si
 				],
 				stream: false,
 				store: false,
-				...this.getRequestReasoning(model.info),
+				...this.getRequestReasoning(model.info, false),
 			}
 
 			const response = await (this.client as any).responses.create(applyOpenAiCustomParams(requestBody, this.options.openAiCustomParams), {
