@@ -32,6 +32,7 @@ import {
 	type ClineAsk,
 	type ToolProgressStatus,
 	type HistoryItem,
+	type SessionCondensingSettings,
 	type CreateTaskOptions,
 	type ModelInfo,
 	type ToolProtocol,
@@ -122,6 +123,7 @@ import {
 	taskMetadata,
 } from "../task-persistence"
 import { getTaskDirectoryPath } from "../../utils/storage"
+import { getInterruptedInitialMessage } from "../task-persistence/interruptedTaskRecovery" // kilocode_change
 import { getEnvironmentDetails } from "../environment/getEnvironmentDetails"
 import { checkContextWindowExceededError } from "../context/context-management/context-error-handling"
 import {
@@ -183,6 +185,7 @@ export interface TaskOptions extends CreateTaskOptions {
 	task?: string
 	images?: string[]
 	historyItem?: HistoryItem
+	sessionCondensingSettings?: SessionCondensingSettings // kilocode_change
 	experiments?: Record<string, boolean>
 	startTask?: boolean
 	rootTask?: Task
@@ -310,6 +313,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * @see {@link taskApiConfigName} - For sync access after initialization
 	 */
 	private _taskApiConfigName: string | undefined
+	private sessionCondensingSettings?: SessionCondensingSettings // kilocode_change
 
 	/**
 	 * Promise that resolves when the task API config name has been initialized.
@@ -499,6 +503,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		task,
 		images,
 		historyItem,
+		sessionCondensingSettings,
 		experiments: experimentsConfig,
 		startTask = true,
 		rootTask,
@@ -557,6 +562,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			console.error("Failed to initialize RooIgnoreController:", error)
 		})
 
+		// kilocode_change: a persisted empty object means use the main handler/default prompt,
+		// not whatever global defaults happen to be selected when this task resumes.
+		const savedCondensingSettings = historyItem?.sessionCondensingSettings ?? sessionCondensingSettings
+		if (savedCondensingSettings !== undefined) {
+			this.sessionCondensingSettings = { ...savedCondensingSettings }
+		}
 		this.apiConfiguration = apiConfiguration
 		this.api = buildApiHandler(this.apiConfiguration)
 		// kilocode_change start: Listen for model changes in virtual quota fallback
@@ -803,6 +814,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private async initializeTaskApiConfigName(provider: ClineProvider): Promise<void> {
 		try {
 			const state = await provider.getState()
+			// kilocode_change: initialize direct Task callers from the same state read.
+			this.sessionCondensingSettings ??= {
+				condensingApiConfigId: state?.condensingApiConfigId,
+				customCondensingPrompt: state?.customCondensingPrompt,
+			}
 
 			// Avoid clobbering a newer value that may have been set while awaiting provider state
 			// (e.g., user switches provider profile immediately after task creation).
@@ -1336,6 +1352,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				workspace: this.cwd,
 				mode: this._taskMode || defaultModeSlug, // Use the task's own mode, not the current provider mode.
 				apiConfigName: this._taskApiConfigName, // Use the task's own provider profile, not the current provider profile.
+				sessionCondensingSettings: await this.getSessionCondensingSettings(), // kilocode_change
 				initialStatus: this.initialStatus,
 				toolProtocol: this._taskToolProtocol, // Persist the locked tool protocol.
 				cumulativeTotalCost: this.getCumulativeTotalCost(), // kilocode_change: include deleted message costs.
@@ -1787,6 +1804,35 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 	}
 
+	// kilocode_change start: session-owned choices; resolve the selected profile from secure storage at use time.
+	private async getSessionCondensingSettings(
+		state?: SessionCondensingSettings,
+	): Promise<SessionCondensingSettings> {
+		if (this.sessionCondensingSettings === undefined) {
+			const defaults = state ?? (await this.providerRef.deref()?.getState())
+			this.sessionCondensingSettings ??= {
+				condensingApiConfigId: defaults?.condensingApiConfigId,
+				customCondensingPrompt: defaults?.customCondensingPrompt,
+			}
+		}
+		return { ...this.sessionCondensingSettings }
+	}
+
+	private async getSessionCondensingHandler(settings: SessionCondensingSettings): Promise<ApiHandler | undefined> {
+		if (!settings.condensingApiConfigId) return undefined
+		const provider = this.providerRef.deref()
+		try {
+			const profile = await provider?.providerSettingsManager.getProfile({ id: settings.condensingApiConfigId })
+			if (profile?.apiProvider) return buildApiHandler(profile)
+		} catch {
+			// A deleted/unavailable profile must not prevent the original task from continuing.
+			// Never log the full profile or provider exception (which could contain credentials).
+		}
+		provider?.log(`[Task#${this.taskId}] Condensing profile unavailable; using the task's main API handler.`)
+		return undefined
+	}
+	// kilocode_change end
+
 	public async condenseContext(): Promise<void> {
 		// CRITICAL: Flush any pending tool results before condensing
 		// to ensure tool_use/tool_result pairs are complete in history
@@ -1794,28 +1840,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		const systemPrompt = await this.getSystemPrompt()
 
-		// Get condensing configuration
-		const state = await this.providerRef.deref()?.getState()
-		// These properties may not exist in the state type yet, but are used for condensing configuration
-		const customCondensingPrompt = state?.customCondensingPrompt
-		const condensingApiConfigId = state?.condensingApiConfigId
-		const listApiConfigMeta = state?.listApiConfigMeta
-
-		// Determine API handler to use
-		let condensingApiHandler: ApiHandler | undefined
-		if (condensingApiConfigId && listApiConfigMeta && Array.isArray(listApiConfigMeta)) {
-			// Find matching config by ID
-			const matchingConfig = listApiConfigMeta.find((config) => config.id === condensingApiConfigId)
-			if (matchingConfig) {
-				const profile = await this.providerRef.deref()?.providerSettingsManager.getProfile({
-					id: condensingApiConfigId,
-				})
-				// Ensure profile and apiProvider exist before trying to build handler
-				if (profile && profile.apiProvider) {
-					condensingApiHandler = buildApiHandler(profile)
-				}
-			}
-		}
+		// kilocode_change: use the task snapshot for manual condensation.
+		const condensingSettings = await this.getSessionCondensingSettings()
+		const customCondensingPrompt = condensingSettings.customCondensingPrompt
+		const condensingApiHandler = await this.getSessionCondensingHandler(condensingSettings)
 
 		const { contextTokens: prevContextTokens } = this.getTokenUsage()
 
@@ -2031,6 +2059,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// Start / Resume / Abort / Dispose
 
 	private async startTask(task?: string, images?: string[]): Promise<void> {
+		if (this.abort) return
+
 		if (this.enableBridge) {
 			try {
 				await BridgeOrchestrator.subscribeToTask(this)
@@ -2040,6 +2070,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				)
 			}
 		}
+
+		if (this.abort) return
 
 		// `conversationHistory` (for API) and `clineMessages` (for webview)
 		// need to be in sync.
@@ -2054,8 +2086,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// No need to add any messages - the todoList property is already set
 
 		await this.providerRef.deref()?.postStateToWebview()
+		if (this.abort) return
+
+		// kilocode_change: create the API history before indexing the UI task.
+		// A crash during mention/environment preparation must leave a resumable task.
+		await this.saveApiConversationHistory()
+		// The task can be cancelled or replaced while its initial history is being written.
+		// Do not call say() on an aborted task or start its agent loop after cancellation.
+		if (this.abort) return
 
 		await this.say("text", task, images)
+		if (this.abort) return
 		this.isInitialized = true
 
 		let imageBlocks: Anthropic.ImageBlockParam[] = formatResponse.imageBlocks(images)
@@ -2090,6 +2131,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		const modifiedClineMessages = await this.getSavedClineMessages()
+		const interruptedInitialMessage = getInterruptedInitialMessage(modifiedClineMessages) // kilocode_change
 
 		// Remove any resume messages that may have been added before.
 		const lastRelevantMessageIndex = findLastIndex(
@@ -2321,7 +2363,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Empty API conversation history - this can happen when restoring an empty session
 			// (e.g., a session created but not yet used). Treat it like a fresh start.
 			modifiedApiConversationHistory = []
-			modifiedOldUserContent = []
+			// kilocode_change: restore the original user prompt/images for a startup interruption.
+			// Do not reconstruct a mature conversation from incomplete UI output.
+			modifiedOldUserContent = interruptedInitialMessage
+				? [
+						{ type: "text", text: `<task>\n${interruptedInitialMessage.text ?? ""}\n</task>` },
+						...formatResponse.imageBlocks(interruptedInitialMessage.images),
+					]
+				: []
 		}
 		// kilocode_change end
 
@@ -4242,7 +4291,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private getCurrentProfileId(state: any): string {
 		return (
-			state?.listApiConfigMeta?.find((profile: any) => profile.name === state?.currentApiConfigName)?.id ??
+			state?.listApiConfigMeta?.find(
+				(profile: any) => profile.name === (this._taskApiConfigName ?? state?.currentApiConfigName),
+			)?.id ??
 			"default"
 		)
 	}
@@ -4250,6 +4301,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private async handleContextWindowExceededError(): Promise<void> {
 		const state = await this.providerRef.deref()?.getState()
 		const { profileThresholds = {} } = state ?? {}
+		const condensingSettings = await this.getSessionCondensingSettings(state ?? {})
+		const condensingApiHandler = await this.getSessionCondensingHandler(condensingSettings)
 
 		const { contextTokens } = this.getTokenUsage()
 		// kilocode_change start: Initialize virtual quota fallback handler
@@ -4295,6 +4348,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			autoCondenseContextPercent: FORCED_CONTEXT_REDUCTION_PERCENT,
 			systemPrompt: await this.getSystemPrompt(),
 			taskId: this.taskId,
+			customCondensingPrompt: condensingSettings.customCondensingPrompt,
+			condensingApiHandler,
 			profileThresholds,
 			currentProfileId,
 			useNativeTools,
@@ -4408,29 +4463,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			profileThresholds = {},
 		} = state ?? {}
 
-		// Get condensing configuration for automatic triggers.
-		const customCondensingPrompt = state?.customCondensingPrompt
-		const condensingApiConfigId = state?.condensingApiConfigId
-		const listApiConfigMeta = state?.listApiConfigMeta
-
-		// Determine API handler to use for condensing.
-		let condensingApiHandler: ApiHandler | undefined
-
-		if (condensingApiConfigId && listApiConfigMeta && Array.isArray(listApiConfigMeta)) {
-			// Find matching config by ID
-			const matchingConfig = listApiConfigMeta.find((config) => config.id === condensingApiConfigId)
-
-			if (matchingConfig) {
-				const profile = await this.providerRef.deref()?.providerSettingsManager.getProfile({
-					id: condensingApiConfigId,
-				})
-
-				// Ensure profile and apiProvider exist before trying to build handler.
-				if (profile && profile.apiProvider) {
-					condensingApiHandler = buildApiHandler(profile)
-				}
-			}
-		}
+		// kilocode_change: automatic condensation uses the same session-owned configuration as manual condensation.
+		const condensingSettings = await this.getSessionCondensingSettings(state ?? {})
+		const customCondensingPrompt = condensingSettings.customCondensingPrompt
+		const condensingApiHandler = await this.getSessionCondensingHandler(condensingSettings)
 
 		if (!options.skipProviderRateLimit) {
 			await this.maybeWaitForProviderRateLimit(retryAttempt)

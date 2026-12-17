@@ -17,6 +17,7 @@ import { processUserContentMentions } from "../../mentions/processUserContentMen
 import { MultiSearchReplaceDiffStrategy } from "../../diff/strategies/multi-search-replace"
 import { MultiFileSearchReplaceDiffStrategy } from "../../diff/strategies/multi-file-search-replace"
 import { EXPERIMENT_IDS } from "../../../shared/experiments"
+import { summarizeConversation } from "../../condense"
 
 // Mock delay before any imports that might use it
 vi.mock("delay", () => ({
@@ -316,6 +317,170 @@ describe("Cline", () => {
 			],
 		}))
 	})
+
+
+	// kilocode_change start: startup recovery and task-local condensing regression tests.
+	describe("session startup recovery and condensing", () => {
+		const createTask = () =>
+			new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "original task",
+				startTask: false,
+				context: mockExtensionContext,
+			})
+
+		it("persists an API history before indexing the initial UI prompt", async () => {
+			const task = createTask()
+			const persist = vi.spyOn(task as any, "saveApiConversationHistory").mockResolvedValue(undefined)
+			const say = vi.spyOn(task, "say").mockResolvedValue(undefined as any)
+			const loop = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+			await (task as any).startTask("original task")
+			expect(persist).toHaveBeenCalledOnce()
+			expect(say).toHaveBeenCalledWith("text", "original task", undefined)
+			expect(persist.mock.invocationCallOrder[0]).toBeLessThan(say.mock.invocationCallOrder[0])
+			expect(say.mock.invocationCallOrder[0]).toBeLessThan(loop.mock.invocationCallOrder[0])
+		})
+
+		it.each([false, true])("stops startup if cancelled during the initial history write (abandoned=%s)", async (abandoned) => {
+			const task = createTask()
+			let signalWriteStarted!: () => void
+			let finishWrite!: () => void
+			const writeStarted = new Promise<void>((resolve) => {
+				signalWriteStarted = resolve
+			})
+			const writeFinished = new Promise<void>((resolve) => {
+				finishWrite = resolve
+			})
+
+			vi.spyOn(task as any, "saveApiConversationHistory").mockImplementation(async () => {
+				signalWriteStarted()
+				await writeFinished
+			})
+			vi.spyOn(task, "dispose").mockImplementation(() => {})
+			vi.spyOn(task as any, "saveClineMessages").mockResolvedValue(undefined)
+			const say = vi.spyOn(task, "say")
+			const loop = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+			const starting: Promise<void> = (task as any).startTask("original task")
+			try {
+				await writeStarted
+				await task.abortTask(abandoned)
+			} finally {
+				finishWrite()
+			}
+
+			await expect(starting).resolves.toBeUndefined()
+			expect(task.abort).toBe(true)
+			expect(say).not.toHaveBeenCalled()
+			expect(loop).not.toHaveBeenCalled()
+		})
+
+		it("does not enter the agent loop if cancelled while saving the initial UI prompt", async () => {
+			const task = createTask()
+			vi.spyOn(task as any, "saveApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(task, "dispose").mockImplementation(() => {})
+			vi.spyOn(task as any, "saveClineMessages").mockResolvedValue(undefined)
+			vi.spyOn(task, "say").mockImplementation(async () => {
+				await task.abortTask(true)
+				return undefined
+			})
+			const loop = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+			await expect((task as any).startTask("original task")).resolves.toBeUndefined()
+			expect(task.abort).toBe(true)
+			expect(loop).not.toHaveBeenCalled()
+		})
+
+		it("does not swallow an unrelated startup failure", async () => {
+			const task = createTask()
+			vi.spyOn(task as any, "saveApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(task, "say").mockRejectedValue(new Error("unexpected startup failure"))
+
+			await expect((task as any).startTask("original task")).rejects.toThrow("unexpected startup failure")
+		})
+
+		it("resumes the original prompt when startup was interrupted before the first API message", async () => {
+			const task = createTask()
+			vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue([
+				{ ts: 1, type: "say", say: "text", text: "original task" },
+			])
+			vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue([])
+			vi.spyOn(task as any, "overwriteClineMessages").mockResolvedValue(undefined)
+			vi.spyOn(task as any, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } as any)
+			const loop = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+			await (task as any).resumeTaskFromHistory()
+			expect(loop).toHaveBeenCalledWith(
+				expect.arrayContaining([{ type: "text", text: "<task>\noriginal task\n</task>" }]),
+			)
+		})
+
+		it("keeps each task's condensing choice after global settings change", async () => {
+			mockProvider.getState = vi.fn().mockResolvedValue({
+				condensingApiConfigId: "profile-a",
+				customCondensingPrompt: "prompt A",
+			})
+			const taskA = createTask()
+			await (taskA as any).getSessionCondensingSettings()
+			mockProvider.getState.mockResolvedValue({
+				condensingApiConfigId: "profile-b",
+				customCondensingPrompt: "prompt B",
+			})
+			const taskB = createTask()
+			await (taskB as any).getSessionCondensingSettings()
+			expect(await (taskA as any).getSessionCondensingSettings()).toEqual({
+				condensingApiConfigId: "profile-a",
+				customCondensingPrompt: "prompt A",
+			})
+			expect(await (taskB as any).getSessionCondensingSettings()).toEqual({
+				condensingApiConfigId: "profile-b",
+				customCondensingPrompt: "prompt B",
+			})
+
+			const resolve = vi.spyOn(mockProvider.providerSettingsManager, "getProfile").mockResolvedValue({
+				id: "profile-a",
+				name: "A",
+				...mockApiConfig,
+			})
+			vi.spyOn(taskA as any, "getSystemPrompt").mockResolvedValue("system")
+			vi.spyOn(taskA as any, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(taskA, "say").mockResolvedValue(undefined as any)
+			await taskA.condenseContext()
+			expect(resolve).toHaveBeenCalledWith({ id: "profile-a" })
+			expect(vi.mocked(summarizeConversation)).toHaveBeenLastCalledWith(
+				expect.any(Array), taskA.api, "system", taskA.taskId, expect.any(Number), false,
+				"prompt A", expect.any(Object), expect.any(Boolean),
+			)
+			resolve.mockRestore()
+		})
+
+		it("does not replace a persisted empty condensing choice with current defaults", async () => {
+			mockProvider.getState = vi.fn().mockResolvedValue({
+				condensingApiConfigId: "unrelated-profile",
+				customCondensingPrompt: "unrelated prompt",
+			})
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				startTask: false,
+				context: mockExtensionContext,
+				historyItem: {
+					id: "restored",
+					number: 1,
+					ts: 1,
+					task: "restored task",
+					tokensIn: 0,
+					tokensOut: 0,
+					totalCost: 0,
+					sessionCondensingSettings: {},
+				},
+			})
+			expect(await (task as any).getSessionCondensingSettings()).toEqual({})
+			expect(await (task as any).getSessionCondensingHandler({})).toBeUndefined()
+		})
+	})
+	// kilocode_change end
 
 	describe("constructor", () => {
 		it("should respect provided settings", async () => {

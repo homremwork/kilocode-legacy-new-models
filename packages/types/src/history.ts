@@ -4,6 +4,15 @@ import { z } from "zod"
  * HistoryItem
  */
 
+// kilocode_change start: persist only non-credential condensing choices, including an explicit empty snapshot.
+export const sessionCondensingSettingsSchema = z.object({
+	condensingApiConfigId: z.string().optional(),
+	customCondensingPrompt: z.string().optional(),
+})
+
+export type SessionCondensingSettings = z.infer<typeof sessionCondensingSettingsSchema>
+// kilocode_change end
+
 export const historyItemSchema = z.object({
 	id: z.string(),
 	rootTaskId: z.string().optional(),
@@ -31,6 +40,7 @@ export const historyItemSchema = z.object({
 	 */
 	toolProtocol: z.enum(["xml", "native"]).optional(),
 	apiConfigName: z.string().optional(), // Provider profile name for sticky profile feature
+	sessionCondensingSettings: sessionCondensingSettingsSchema.optional(), // kilocode_change
 	status: z.enum(["active", "completed", "delegated"]).optional(),
 	delegatedToId: z.string().optional(), // Last child this parent delegated to
 	childIds: z.array(z.string()).optional(), // All children spawned by this task
