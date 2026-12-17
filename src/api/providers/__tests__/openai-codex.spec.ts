@@ -1,6 +1,8 @@
 // npx vitest run api/providers/__tests__/openai-codex.spec.ts
 
 import { OpenAiCodexHandler } from "../openai-codex"
+import { openAiCodexOAuthManager } from "../../../integrations/openai-codex/oauth"
+import type { ApiHandlerOptions } from "../../../shared/api"
 
 describe("OpenAiCodexHandler.getModel", () => {
 	it.each([
@@ -125,5 +127,49 @@ describe("OpenAiCodexHandler.getModel", () => {
 
 		expect(model.id).toBe("gpt-5.5")
 		expect(model.info).toBeDefined()
+	})
+})
+
+
+describe("OpenAiCodexHandler request reasoning effort", () => {
+	beforeEach(() => {
+		vi.spyOn(openAiCodexOAuthManager, "getAccessToken").mockResolvedValue("test-token")
+		vi.spyOn(openAiCodexOAuthManager, "getAccountId").mockResolvedValue("test-account")
+	})
+
+	afterEach(() => {
+		vi.restoreAllMocks()
+		vi.unstubAllGlobals()
+	})
+
+	it.each([
+		["gpt-6.3-astra", "none", "low"],
+		["gpt-6.3-astra", "minimal", "low"],
+		["gpt-6.3-astra", "persistent", "persistent"],
+		["gpt-6.2-sol", "persistent", "low"],
+		["gpt-6.3-astra", "ultra", "ultra"],
+		["gpt-6.3-astra", "disable", undefined],
+		["gpt-5.1", "none", undefined],
+	] as const)("normalizes %s / %s on the wire", async (apiModelId, reasoningEffort, expected) => {
+		const options: ApiHandlerOptions = { apiModelId, reasoningEffort }
+		const handler = new OpenAiCodexHandler(options)
+		const create = vi.fn().mockResolvedValue({
+			[Symbol.asyncIterator]: async function* () {
+				yield { type: "response.output_text.delta", delta: "test" }
+			},
+		})
+		;(handler as any).client = { responses: { create } }
+		for await (const _chunk of handler.createMessage("system", [{ role: "user", content: "test" }])) {
+		}
+		expect(create).toHaveBeenCalledTimes(1)
+		expect(create.mock.calls[0][0].reasoning?.effort).toBe(expected)
+
+		const fetchMock = vi.fn().mockResolvedValue({
+			ok: true,
+			json: async () => ({ output: [{ type: "message", content: [{ type: "output_text", text: "test" }] }] }),
+		})
+		vi.stubGlobal("fetch", fetchMock)
+		expect(await handler.completePrompt("test")).toBe("test")
+		expect(JSON.parse(fetchMock.mock.calls[0][1].body).reasoning?.effort).toBe(expected)
 	})
 })
