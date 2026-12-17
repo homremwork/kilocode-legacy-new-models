@@ -2059,6 +2059,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// Start / Resume / Abort / Dispose
 
 	private async startTask(task?: string, images?: string[]): Promise<void> {
+		if (this.abort) return
+
 		if (this.enableBridge) {
 			try {
 				await BridgeOrchestrator.subscribeToTask(this)
@@ -2068,6 +2070,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				)
 			}
 		}
+
+		if (this.abort) return
 
 		// `conversationHistory` (for API) and `clineMessages` (for webview)
 		// need to be in sync.
@@ -2082,11 +2086,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// No need to add any messages - the todoList property is already set
 
 		await this.providerRef.deref()?.postStateToWebview()
+		if (this.abort) return
 
 		// kilocode_change: create the API history before indexing the UI task.
 		// A crash during mention/environment preparation must leave a resumable task.
 		await this.saveApiConversationHistory()
+		// The task can be cancelled or replaced while its initial history is being written.
+		// Do not call say() on an aborted task or start its agent loop after cancellation.
+		if (this.abort) return
+
 		await this.say("text", task, images)
+		if (this.abort) return
 		this.isInitialized = true
 
 		let imageBlocks: Anthropic.ImageBlockParam[] = formatResponse.imageBlocks(images)

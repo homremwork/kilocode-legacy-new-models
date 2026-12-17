@@ -342,6 +342,64 @@ describe("Cline", () => {
 			expect(say.mock.invocationCallOrder[0]).toBeLessThan(loop.mock.invocationCallOrder[0])
 		})
 
+		it.each([false, true])("stops startup if cancelled during the initial history write (abandoned=%s)", async (abandoned) => {
+			const task = createTask()
+			let signalWriteStarted!: () => void
+			let finishWrite!: () => void
+			const writeStarted = new Promise<void>((resolve) => {
+				signalWriteStarted = resolve
+			})
+			const writeFinished = new Promise<void>((resolve) => {
+				finishWrite = resolve
+			})
+
+			vi.spyOn(task as any, "saveApiConversationHistory").mockImplementation(async () => {
+				signalWriteStarted()
+				await writeFinished
+			})
+			vi.spyOn(task, "dispose").mockImplementation(() => {})
+			vi.spyOn(task as any, "saveClineMessages").mockResolvedValue(undefined)
+			const say = vi.spyOn(task, "say")
+			const loop = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+			const starting: Promise<void> = (task as any).startTask("original task")
+			try {
+				await writeStarted
+				await task.abortTask(abandoned)
+			} finally {
+				finishWrite()
+			}
+
+			await expect(starting).resolves.toBeUndefined()
+			expect(task.abort).toBe(true)
+			expect(say).not.toHaveBeenCalled()
+			expect(loop).not.toHaveBeenCalled()
+		})
+
+		it("does not enter the agent loop if cancelled while saving the initial UI prompt", async () => {
+			const task = createTask()
+			vi.spyOn(task as any, "saveApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(task, "dispose").mockImplementation(() => {})
+			vi.spyOn(task as any, "saveClineMessages").mockResolvedValue(undefined)
+			vi.spyOn(task, "say").mockImplementation(async () => {
+				await task.abortTask(true)
+				return undefined
+			})
+			const loop = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+			await expect((task as any).startTask("original task")).resolves.toBeUndefined()
+			expect(task.abort).toBe(true)
+			expect(loop).not.toHaveBeenCalled()
+		})
+
+		it("does not swallow an unrelated startup failure", async () => {
+			const task = createTask()
+			vi.spyOn(task as any, "saveApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(task, "say").mockRejectedValue(new Error("unexpected startup failure"))
+
+			await expect((task as any).startTask("original task")).rejects.toThrow("unexpected startup failure")
+		})
+
 		it("resumes the original prompt when startup was interrupted before the first API message", async () => {
 			const task = createTask()
 			vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue([
