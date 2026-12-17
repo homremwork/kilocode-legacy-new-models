@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from "react"
 import { useEvent } from "react-use"
 import { Checkbox } from "vscrui"
-import { VSCodeButton, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
+import { VSCodeButton, VSCodeTextField, VSCodeTextArea } from "@vscode/webview-ui-toolkit/react"
 
 import {
 	type ProviderSettings,
@@ -11,6 +11,7 @@ import {
 	type ExtensionMessage,
 	azureOpenAiDefaultApiVersion,
 	openAiModelInfoSaneDefaults,
+	OPENAI_RESERVED_REQUEST_PARAMS,
 } from "@roo-code/types"
 
 import { useAppTranslation } from "@src/i18n/TranslationContext"
@@ -28,6 +29,7 @@ type OpenAICompatibleProps = {
 	organizationAllowList: OrganizationAllowList
 	modelValidationError?: string
 	simplifySettings?: boolean
+	profileName?: string
 }
 
 export const OpenAICompatible = ({
@@ -36,6 +38,7 @@ export const OpenAICompatible = ({
 	organizationAllowList,
 	modelValidationError,
 	simplifySettings,
+	profileName,
 }: OpenAICompatibleProps) => {
 	const { t } = useAppTranslation()
 
@@ -233,6 +236,24 @@ export const OpenAICompatible = ({
 					))
 				)}
 			</div>
+
+			<OpenAiCustomParamsEditor
+				key={profileName}
+				params={apiConfiguration.openAiCustomParams}
+				onChange={(params) => setApiConfigurationField("openAiCustomParams", params)}
+			/>
+			{apiConfiguration.apiProvider !== "openai-responses" && (
+				<div>
+					<Checkbox
+						checked={apiConfiguration.openAiIncludeReasoningContent ?? false}
+						onChange={handleInputChange("openAiIncludeReasoningContent", noTransform)}>
+						{t("settings:providers.includeReasoningContent")}
+					</Checkbox>
+					<div className="text-sm text-vscode-descriptionForeground ml-6">
+						{t("settings:providers.includeReasoningContentDescription")}
+					</div>
+				</div>
+			)}
 
 			<div className="flex flex-col gap-1">
 				<Checkbox
@@ -597,5 +618,63 @@ export const OpenAICompatible = ({
 				</Button>
 			</div>
 		</>
+	)
+}
+
+/** Keep invalid JSON drafts local and never write them to a different profile. */
+function OpenAiCustomParamsEditor({
+	params,
+	onChange,
+}: {
+	params?: Record<string, unknown>
+	onChange: (params: Record<string, unknown>) => void
+}) {
+	const { t } = useAppTranslation()
+	const saved = JSON.stringify(params ?? {}, null, 2)
+	const [draft, setDraft] = useState<{ source: string; text: string; error?: string }>()
+	const current = draft?.source === saved ? draft : { source: saved, text: saved }
+
+	function handleInput(text: string) {
+		let value: Record<string, unknown>
+		try {
+			const parsed: unknown = text.trim() ? JSON.parse(text) : {}
+			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+				throw new Error("Expected an object")
+			}
+			value = parsed as Record<string, unknown>
+		} catch {
+			setDraft({ source: saved, text, error: t("settings:providers.customParamsInvalid") })
+			return
+		}
+
+		const reserved = Object.keys(value).filter((key) => (OPENAI_RESERVED_REQUEST_PARAMS as readonly string[]).includes(key))
+		if (reserved.length) {
+			setDraft({
+				source: saved,
+				text,
+				error: t("settings:providers.customParamsReserved", { keys: reserved.join(", ") }),
+			})
+			return
+		}
+
+		const next = JSON.stringify(value, null, 2)
+		setDraft({ source: next, text })
+		if (next !== saved) onChange(value)
+	}
+
+	return (
+		<div className="mb-4">
+			<VSCodeTextArea
+				value={current.text}
+				rows={4}
+				className="w-full font-mono"
+				onInput={(event: Event) => handleInput((event.target as HTMLTextAreaElement).value)}>
+				<label className="block font-medium mb-1">{t("settings:providers.customParams")}</label>
+			</VSCodeTextArea>
+			<div className="text-sm text-vscode-descriptionForeground mt-1">
+				{t("settings:providers.customParamsDescription")}
+			</div>
+			{current.error && <div role="alert" className="text-sm text-vscode-errorForeground">{current.error}</div>}
+		</div>
 	)
 }
