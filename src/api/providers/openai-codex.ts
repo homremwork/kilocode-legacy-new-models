@@ -19,6 +19,7 @@ import type { ApiHandlerOptions } from "../../shared/api"
 
 import { ApiStream, ApiStreamUsageChunk } from "../transform/stream"
 import { getModelParams } from "../transform/model-params"
+import { normalizeOpenAiReasoningEffort } from "./utils/openai-reasoning-effort"
 
 import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata } from "../index"
@@ -978,8 +979,8 @@ export class OpenAiCodexHandler extends BaseProvider /* kilocode_change: impleme
 	}
 
 	private getReasoningEffort(model: OpenAiCodexModel): ReasoningEffortExtended | undefined {
-		const selected = (this.options.reasoningEffort as any) ?? (model.info.reasoningEffort as any)
-		return selected && selected !== "disable" && selected !== "none" ? (selected as any) : undefined
+		const effort = normalizeOpenAiReasoningEffort(model.info, this.options.reasoningEffort)
+		return effort === "none" ? undefined : effort
 	}
 
 	override getModel() {
